@@ -7,6 +7,7 @@ return {
     dependencies = { 'nvim-tree/nvim-web-devicons' },
     opts = {
       spec = {
+        { '<leader>a', group = 'agent' },
         { '<leader>c', group = 'code' },
         { '<leader>g', group = 'git' },
         { '<leader>h', group = 'help' },

@@ -88,6 +88,19 @@ After pasting, focus switches to the agent pane so you can review and submit.
 No picker, new agent, or automatic Enter.
 If no agent is found, a notification is shown. Requires only tmux, no extra plugin.
 
+To review an agent's work, press `<leader>gr` to open diffview on everything the
+branch changes, uncommitted edits included, against where it forked from the
+default branch (`origin/HEAD`, else `main`). Then:
+
+| Key | Action |
+| --- | --- |
+| `<leader>ac` | Comment on the selection (or cursor line); queued and marked in the buffer |
+| `<leader>aS` | Paste all queued comments, with their code, to the agent as one message |
+| `<leader>al` | List queued comments in the quickfix list |
+| `<leader>ax` | Clear queued comments |
+
+Comments on a diff's old side carry the commit, e.g. `src/app.py:10-12 (at 1a2b3c4d5e6)`.
+
 ## Fonts
 
 Install patched nerd fonts (eg JetBrains Mono) on the terminal 

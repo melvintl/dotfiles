@@ -64,6 +64,22 @@ return {
           end
         end,
       })
+
+      -- Everything this branch changes, uncommitted edits included: the working tree
+      -- against where the branch forked from the default branch.
+      vim.keymap.set('n', '<leader>gr', function()
+        local function git(...)
+          local result = vim.system({ 'git', ... }, { text = true }):wait()
+          return result.code == 0 and vim.trim(result.stdout) or nil
+        end
+        local base = git('rev-parse', '--abbrev-ref', 'origin/HEAD') or 'main'
+        local fork = git('merge-base', base, 'HEAD')
+        if not fork then
+          vim.notify('No merge base with ' .. base, vim.log.levels.WARN)
+          return
+        end
+        vim.cmd.DiffviewOpen(fork)
+      end, { desc = '[G]it [R]eview branch against base' })
     end,
   },
 }
