@@ -1,7 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/gotgenes/pi-packages/main/packages/pi-permission-system/schemas/permissions.schema.json",
 
-  "yoloMode": false,
   "doublePressToConfirm": false,
 
   "permission": {
