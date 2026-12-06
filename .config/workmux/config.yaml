@@ -16,9 +16,9 @@ agent: claude
 # 1=nvim, 2=terminal, 3=agent, so vim-slime's `:.2` target hits the terminal.
 panes:
   - command: nvim
-    focus: true
   - command: <agent>
     split: horizontal
+    focus: true
   - split: vertical
     target: 0
     percentage: 30
