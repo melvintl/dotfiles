@@ -25,5 +25,9 @@ gui:
     markedBaseCommitBgColor: ["#e5c07b"]
     unstagedChangesColor: ["#e06c75"]
     defaultFgColor: ["#abb2bf"]
+os:
+  # Default uses xclip, which fails over SSH (no X display). OSC 52 goes via the
+  # terminal to the local clipboard; tmux needs `set-clipboard on` (set in .tmux.conf)
+  copyToClipboardCmd: printf '\033]52;c;%s\a' "$(printf '%s' {{text}} | base64 | tr -d '\n')" > /dev/tty
 # Editors return immediately; the difftool uses its own pager to keep output visible
 # promptToReturnFromSubprocess: false
