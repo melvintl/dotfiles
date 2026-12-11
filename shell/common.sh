@@ -20,6 +20,9 @@ path_add "$HOME/.hunk/bin"
 # mise shims work in both shells and in child processes such as Neovim.
 # Unlike version-specific install paths, they respect project mise.toml files.
 path_add "$HOME/.local/share/mise/shims"
+# Must win over apt's fzf (predates `fzf --zsh`); the fzf installer's own
+# ~/.fzf.zsh appends instead of prepends, so apt's copy would still shadow it.
+path_add "$HOME/.fzf/bin"
 
 alias n=nvim
 alias l=lazygit
