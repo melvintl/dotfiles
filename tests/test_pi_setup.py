@@ -49,7 +49,9 @@ class PiSetupTest(unittest.TestCase):
         self.link.symlink_to(previous)
         self.setup()
         self.assertEqual(self.link.readlink(), self.launcher)
-        backups = list((self.home / ".pi").glob("agent.backup-*/pi-box"))
+        # Python 3.11 glob with a literal final component hides dangling links.
+        backups = [directory / "pi-box" for directory in (self.home / ".pi").glob("agent.backup-*")
+                   if (directory / "pi-box").is_symlink()]
         self.assertEqual(len(backups), 1)
         self.assertEqual(backups[0].readlink(), previous)
 

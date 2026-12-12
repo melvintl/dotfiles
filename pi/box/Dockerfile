@@ -17,6 +17,17 @@ RUN groupmod --non-unique --gid "${USER_GID}" node \
     && usermod --non-unique --uid "${USER_UID}" --gid "${USER_GID}" node \
     && chown -R node:node /home/node
 
+# Pin browser and CLI together, outside the persistent home. Keep this separate
+# from Pi's managed extension manifest: Playwright is a tool, not a Pi package.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pi-box/browsers
+COPY browser/package.json browser/package-lock.json /opt/pi-box/browser/
+RUN npm ci --prefix /opt/pi-box/browser --omit=dev --ignore-scripts --no-audit --no-fund \
+    && /opt/pi-box/browser/node_modules/.bin/playwright install --with-deps chromium \
+    && chmod -R a+rX /opt/pi-box/browsers \
+    && rm -rf /var/lib/apt/lists/*
+COPY --chmod=755 browser/chromium.sh /opt/pi-box/bin/chromium
+ENV PATH=/opt/pi-box/bin:/opt/pi-box/browser/node_modules/.bin:$PATH
+
 # Keep software outside the persistent home so a mounted volume cannot hide it.
 COPY package.json package-lock.json /opt/pi-box/
 RUN npm ci --prefix /opt/pi-box --omit=dev --ignore-scripts --legacy-peer-deps --no-audit --no-fund \

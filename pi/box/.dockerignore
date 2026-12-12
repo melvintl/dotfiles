@@ -8,3 +8,7 @@
 !extensions/*.ts
 !init.mjs
 !entrypoint.sh
+!browser/
+!browser/package.json
+!browser/package-lock.json
+!browser/chromium.sh

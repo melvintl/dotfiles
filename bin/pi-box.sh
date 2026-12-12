@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Run the whole Pi process in Docker, exposing only the current project.
+# Run Pi in Docker with the project and read-only host skill directories.
 set -euo pipefail
 
 usage() {
   printf '%s\n' \
     'Usage: pi-box [Pi arguments...]' \
     '       pi-box --build           Build/rebuild the pinned image' \
+    '       pi-box --exec COMMAND... Run a CLI inside the same container boundary' \
     '       pi-box --launcher-help   Show this help' \
     '' \
     'Run from a project directory. Settings, login, and caches persist in a' \
@@ -15,12 +16,18 @@ usage() {
     '  pi-box auth login openai-codex --no-browser' \
     '  pi-box -p "Run the tests and fix failures"' \
     '' \
+    'Host Pi and ~/.agents/skills directory skills are mounted read-only.' \
     'PI_BOX_VERSION overrides the pinned Pi version (default: 1.9.1).'
 }
 
 if [[ "${1:-}" == --launcher-help ]]; then
   usage
   exit 0
+fi
+
+if [[ "${1:-}" == --exec && $# == 1 ]]; then
+  echo 'pi-box: --exec requires a command.' >&2
+  exit 2
 fi
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -76,6 +83,28 @@ check_mount_path() {
   fi
 }
 check_mount_path "$project"
+
+skill_mounts=()
+skill_args=()
+resolved_skills=()
+host_agent_dir="${PI_CODING_AGENT_DIR:-${PI_AGENT_DIR:-$HOME/.pi/agent}}"
+for skill_path in "$host_agent_dir/skills/"* "$HOME/.agents/skills/"*; do
+  # Missing roots, broken links, and non-skill entries expose no host files.
+  if [[ ! -d "$skill_path" || ! -f "$skill_path/SKILL.md" ]]; then continue; fi
+  skill_source="$(realpath -e -- "$skill_path")"
+  check_mount_path "$skill_source"
+  # Resolve host discovery symlinks, but never mount their parent directories.
+  duplicate=0
+  for resolved in "${resolved_skills[@]}"; do
+    if [[ "$resolved" == "$skill_source" ]]; then duplicate=1; break; fi
+  done
+  if (( duplicate )); then continue; fi
+  resolved_skills+=("$skill_source")
+  skill_id="$(printf '%s' "$skill_source" | sha256sum)"
+  skill_target="/mnt/pi-box-skills/${skill_id:0:16}"
+  skill_mounts+=(--mount "type=bind,source=$skill_source,target=$skill_target,readonly")
+  skill_args+=(--skill "$skill_target")
+done
 
 common_dir=''
 # Host Git overrides must not redirect discovery away from this checkout.
@@ -145,14 +174,17 @@ args=(run --rm --init --interactive
   --user "$uid:$gid"
   --cap-drop ALL
   --security-opt no-new-privileges
+  --security-opt "seccomp=$root/pi/box/seccomp/chromium.json"
   --pids-limit 512
+  --shm-size 1g
   --read-only
-  --tmpfs '/tmp:rw,nosuid,nodev,size=2g'
+  --tmpfs '/tmp:rw,exec,nosuid,nodev,size=2g'
   --env HOME=/home/node
   --env "TERM=${TERM:-xterm-256color}"
   --mount "type=bind,source=$project,target=$workdir"
   --mount "type=volume,source=pi-box-home-$uid,target=/home/node"
   --workdir "$workdir")
+args+=("${skill_mounts[@]}")
 if [[ -n "$common_dir" ]]; then
   args+=(--mount "type=bind,source=$common_dir,target=$common_dir")
 fi
@@ -167,13 +199,13 @@ fi
 # Pi dispatches subcommands only when the command is the first argument.
 # Trust flags belong on agent launches, not in front of auth/install/etc.
 case "${1:-}" in
-  auth|mcp|install|remove|uninstall|update|list|config)
+  --exec|auth|mcp|install|remove|uninstall|update|list|config)
     exec docker "${args[@]}" "$image" "$@"
     ;;
   *)
     # Ignore project-local executable configuration unless opted into.
     exec docker "${args[@]}" "$image" \
       --theme /opt/pi-box/themes/one-dark-tmux.json \
-      --use-theme one-dark-tmux --no-approve "$@"
+      --use-theme one-dark-tmux "${skill_args[@]}" --no-approve "$@"
     ;;
 esac

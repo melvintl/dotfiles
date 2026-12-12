@@ -50,6 +50,8 @@ class PiBoxTest(unittest.TestCase):
             "PATH": str(self.bin) + os.pathsep + os.environ["PATH"],
             "DOCKER_LOG": str(self.log),
             "PI_BOX_VERSION": "1.9.1",
+            "PI_CODING_AGENT_DIR": "",
+            "PI_AGENT_DIR": "",
         }
         env.update(extra_env or {})
         return subprocess.run(
@@ -77,6 +79,87 @@ class PiBoxTest(unittest.TestCase):
         self.assertEqual(mounts[1], "type=volume,source=pi-box-home-1234,target=/home/node")
         self.assertNotIn(str(self.home), " ".join(args))
         self.assertNotIn("docker.sock", " ".join(args))
+
+    def make_skill(self, name="portable", root=None):
+        directory = (root or self.home / ".pi/agent/skills") / name
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Test skill\n---\nRead references/example.md.\n"
+        )
+        (directory / "references").mkdir()
+        (directory / "references/example.md").write_text("supporting file\n")
+        return directory
+
+    def skill_mounts(self, args):
+        return [args[i + 1] for i, value in enumerate(args) if value == "--mount"
+                and "target=/mnt/pi-box-skills/" in args[i + 1]]
+
+    def test_host_skills_are_always_mounted_readonly_and_loaded(self):
+        skill = self.make_skill()
+        agent_skill = self.make_skill("shared", self.home / ".agents/skills")
+        args = self.run_args("-p", "task")
+        mounts = self.skill_mounts(args)
+        self.assertEqual(len(mounts), 2)
+        for source, mount in zip((skill, agent_skill), mounts):
+            self.assertTrue(mount.startswith(f"type=bind,source={source},target="))
+            self.assertTrue(mount.endswith(",readonly"))
+            target = mount.split("target=", 1)[1].split(",", 1)[0]
+            self.assertIn(target, [args[i + 1] for i, arg in enumerate(args) if arg == "--skill"])
+        self.assertEqual(args[-3:], ["--no-approve", "-p", "task"])
+
+    def test_automatic_skill_mounts_do_not_print_startup_noise(self):
+        self.make_skill()
+        self.make_skill("shared", self.home / ".agents/skills")
+        result = self.launch()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(len(self.skill_mounts(self.calls()[-1])), 2)
+
+    def test_skill_symlinks_mount_real_sources_once_not_host_config(self):
+        source = self.make_skill("external", self.root / "source skills")
+        discovery = self.home / ".pi/agent/skills"
+        discovery.mkdir(parents=True)
+        (discovery / "linked").symlink_to(source, target_is_directory=True)
+        (discovery / "duplicate").symlink_to(source, target_is_directory=True)
+        args = self.run_args()
+        mounts = self.skill_mounts(args)
+        self.assertEqual(len(mounts), 1)
+        self.assertTrue(mounts[0].startswith(f"type=bind,source={source},"))
+        self.assertFalse(any(f"source={discovery}," in arg for arg in args))
+        self.assertFalse(any(f"source={self.home}," in arg for arg in args))
+
+    def test_non_skill_entries_and_broken_links_are_not_mounted(self):
+        discovery = self.home / ".pi/agent/skills"
+        discovery.mkdir(parents=True)
+        (discovery / "broken").symlink_to(self.root / "missing")
+        (discovery / "not-a-skill").mkdir()
+        self.assertEqual(self.skill_mounts(self.run_args()), [])
+
+    def test_custom_host_agent_directory_is_used_without_forwarding_env(self):
+        for variable in ("PI_CODING_AGENT_DIR", "PI_AGENT_DIR"):
+            source = self.make_skill(variable.lower(), self.root / variable / "skills")
+            args = self.run_args(extra_env={variable: str(source.parent.parent)})
+            self.assertEqual(len(self.skill_mounts(args)), 1)
+            self.assertTrue(self.skill_mounts(args)[0].startswith(f"type=bind,source={source},"))
+            self.assertFalse(any(arg.startswith(f"{variable}=") for arg in args))
+
+    def test_skill_mount_paths_are_validated_before_launch(self):
+        source = self.make_skill("bad,comma")
+        result = self.launch()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unsupported", result.stderr)
+        self.assertNotIn("run", [call[0] for call in self.calls()])
+        self.assertTrue(source.exists())
+
+    def test_skill_paths_are_stable_and_subcommands_stay_first(self):
+        self.make_skill()
+        first = self.run_args()
+        second = self.run_args()
+        self.assertEqual(self.skill_mounts(first), self.skill_mounts(second))
+        args = self.run_args("auth", "--help")
+        self.assertEqual(args[-3:], ["pi-box:1.9.1-1234-1235", "auth", "--help"])
+        self.assertNotIn("--skill", args)
 
     def make_worktree(self, main_name="main checkout"):
         main = self.root / main_name
@@ -198,6 +281,30 @@ class PiBoxTest(unittest.TestCase):
         self.assertNotIn("--tty", args)
         self.assertNotIn("--privileged", args)
         self.assertNotIn("--network", args)
+
+    def test_browser_runtime_keeps_isolation_and_executable_scratch(self):
+        args = self.run_args()
+        security = [args[i + 1] for i, value in enumerate(args) if value == "--security-opt"]
+        self.assertEqual(security, ["no-new-privileges",
+                         f"seccomp={SCRIPT.parent.parent}/pi/box/seccomp/chromium.json"])
+        self.assertEqual(args[args.index("--shm-size") + 1], "1g")
+        self.assertEqual(args[args.index("--tmpfs") + 1], "/tmp:rw,exec,nosuid,nodev,size=2g")
+        self.assertNotIn("--ipc", args)
+        self.assertNotIn("--cap-add", args)
+        self.assertNotIn("--publish", args)
+
+    def test_exec_passes_command_without_agent_flags_or_expansion(self):
+        command = ["--exec", "playwright", "--version", "literal; $(unchanged)"]
+        args = self.run_args(*command)
+        self.assertEqual(args[-5:], ["pi-box:1.9.1-1234-1235", *command])
+        self.assertNotIn("--no-approve", args)
+        self.assertNotIn("--theme", args)
+
+    def test_exec_requires_a_command_before_contacting_docker(self):
+        result = self.launch("--exec")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--exec requires a command", result.stderr)
+        self.assertFalse(self.log.exists())
 
     def test_pi_arguments_are_preserved_and_project_config_is_opt_in(self):
         args = self.run_args("-p", "fix tests; do not push", "--model", "openai-codex/test")
