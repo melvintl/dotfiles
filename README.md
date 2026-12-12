@@ -13,7 +13,7 @@ See [what each tool is for](INSTALL.md#what-each-tool-is-for) for a quick map of
 ├── .gitconfig        git aliases, delta pager, local identity include
 ├── shell/            shared aliases, PATH setup, and shell helpers
 ├── nvim/             Neovim setup
-├── pi/               pi coding-agent config and specs
+├── pi/               pi coding-agent config, specs, and Pi Box Docker setup
 ├── .config/          app configs: kanata, lazygit, yazi, etc.
 ├── bin/              helper scripts and bootstrap scripts
 └── legacy/           retired Vim/i3 configs kept for reference
@@ -89,6 +89,22 @@ make setup-pi           # apply Pi config
 ```
 
 These targets wrap `bin/pi_setup.sh`, which links the shared config from `pi/agent/` into `~/.pi/agent/` (everything except skills, see [Agent skills](#agent-skills)), backing up conflicting files in `~/.pi/agent.backup-...`. It copies `pi-plan-mode.json` rather than linking it. Re-run `make setup-pi` after pulling changes that add Pi config items or update that copied file. It does not install Pi or extension dependencies; see [INSTALL.md](INSTALL.md#ai-tools) for Pi installation and [pi/SANDBOX.md](pi/SANDBOX.md#setup-on-a-new-machine) for sandbox dependencies.
+
+### Pi Box (optional)
+
+[Pi Box](pi/box/README.md) runs Pi and its selected extensions in Docker for
+unattended coding, without sharing host Pi credentials or configuration.
+`make setup-pi` also links its launcher into `~/.local/bin/pi-box`.
+
+```bash
+pi-box --build       # first setup or after image/config changes
+cd ~/myprojects/my-app
+pi-box              # mount this project and open Pi
+```
+
+The image, pinned extensions, theme, and custom `/clear` live in `pi/box/`;
+login, sessions, and personal settings persist in a separate Docker volume.
+See its README for first login, workmux support, and isolation limitations.
 
 ### Agent skills
 

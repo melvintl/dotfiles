@@ -1,0 +1,10 @@
+{
+  "name": "pi-box-extensions",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "pi-web-access": "0.48.0",
+    "pi-subagents": "0.90.0",
+    "pi-context-view": "0.10.0"
+  }
+}

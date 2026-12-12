@@ -1,0 +1,10 @@
+*
+!Dockerfile
+!themes/
+!themes/*.json
+!package.json
+!package-lock.json
+!extensions/
+!extensions/*.ts
+!init.mjs
+!entrypoint.sh
