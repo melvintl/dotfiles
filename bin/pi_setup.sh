@@ -107,6 +107,20 @@ for item in "${COPY_ITEMS[@]}"; do
   run cp "$src" "$dest"
 done
 
+src="$DOTFILES/bin/pi-box.sh"
+dest="$HOME/.local/bin/pi-box"
+if [[ -L "$dest" && "$(readlink "$dest")" == "$src" ]]; then
+  echo "ok      pi-box launcher"
+else
+  if [[ -e "$dest" || -L "$dest" ]]; then
+    echo "backup  pi-box launcher -> $BACKUP/"
+    backup "$dest"
+  fi
+  run mkdir -p "$HOME/.local/bin"
+  echo "link    pi-box launcher -> $src"
+  run ln -s "$src" "$dest"
+fi
+
 if (( backed_up )); then
   echo
   echo "Previous files saved in: $BACKUP"

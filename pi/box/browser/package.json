@@ -1,0 +1,8 @@
+{
+  "name": "pi-box-browser",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "@playwright/test": "1.66.0"
+  }
+}

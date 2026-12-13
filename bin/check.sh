@@ -94,6 +94,7 @@ bin_scripts=()
 while IFS= read -r path; do
   bin_scripts+=("$path")
 done < <(find bin -maxdepth 1 -type f \( -name '*.sh' -o -perm -111 \) | sort)
+bin_scripts+=(pi/box/entrypoint.sh pi/box/browser/chromium.sh)
 for path in "${bin_scripts[@]}"; do
   run_check "bash -n $path" bash -n "$path"
 done
@@ -125,6 +126,13 @@ if command -v python3 >/dev/null 2>&1; then
   done < <(git ls-files '*.toml')
 else
   warn "python3 not found; skipping TOML config parse checks"
+fi
+
+info "Pi Box tests"
+if command -v python3 >/dev/null 2>&1; then
+  run_check "Pi Box and setup tests" python3 -B -m unittest discover -s tests
+else
+  warn "python3 not found; skipping Pi Box tests"
 fi
 
 info "Lua syntax"
