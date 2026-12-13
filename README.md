@@ -79,6 +79,32 @@ ln -s ~/myprojects/dotfiles/.tmux.conf ~/.tmux.conf
 ln -s ~/myprojects/dotfiles/nvim       ~/.config/nvim
 ```
 
+### What `make doctor` checks
+
+`make doctor` is read-only and advisory (warnings do not cause a nonzero exit).
+It keeps the link, copied-config and agent-skills diagnostics, and reports:
+
+- Neovim >= 0.12.0 and tree-sitter CLI >= 0.26.1, required by the
+  [pinned nvim-treesitter](https://github.com/nvim-treesitter/nvim-treesitter/blob/9a168f6357ed21c3a636e1727bc7d382abc451b8/README.md#requirements).
+- tmux >= 3.5 for `.tmux.conf`'s `extended-keys-format`
+  ([introduced in 3.5](https://github.com/tmux/tmux/blob/3.5/CHANGES)), including
+  letter-suffixed releases like `3.5a`.
+- fzf >= 0.48.0 for native `.zshrc` integration. Older fzf is OK when
+  `~/.fzf.zsh` exists (the legacy fallback); a missing fzf still needs installing.
+- Optional StyLua's detected version for repo development, with no invented
+  minimum (CI pins 2.4.0), plus presence checks for the remaining tools.
+
+Versioned tools show their detected version, relevant minimum, status and a
+remediation hint on warnings. Unknown/malformed output or failed version probes
+warn without stopping the rest of the report. Comparisons use numeric version
+cores, retaining suffixes in the display; Neovim nightly/dev builds are allowed
+by the pinned plugin; other prereleases warn as unverified. These checks are
+not full runtime compatibility tests: they do not load configs/plugins, source
+legacy fzf bindings, check installation provenance, or build parsers.
+Doctor checks the current `PATH`; run it from the shell you use day to day.
+When changing config requirements or the plugin lock, recheck the minimums in
+`bin/doctor_tools.sh` and its offline regression fixtures.
+
 ### Pi config
 
 `make setup` does not apply the Pi coding-agent config. If you use Pi, run its separate setup target from the repo root:
@@ -136,6 +162,11 @@ make check
 ```
 
 Besides syntax, lint and format checks, it runs the setup integration tests (`bin/test_setup.sh`, also `make test-setup`): the real `make setup` and `make setup-dry-run` against a throwaway `HOME` with `git clone` stubbed, so they are offline and never touch your home directory. They cover fresh links, backups of existing configs, idempotent reruns, dry-run and broken symlinks; a link added to the setup manifest needs a matching `EXPECTED_LINKS` entry in the test.
+
+The Python suite also runs offline doctor regression tests (`tests/test_doctor.py`,
+also `make test-doctor`) with a controlled `PATH` and throwaway `HOME`. They cover
+missing, old, minimum, newer, suffixed, malformed and failed version probes,
+legacy fzf fallback, existing config diagnostics, and unchanged HOME contents/mtimes.
 
 The same check runs in GitHub Actions, where it also runs ShellCheck, starts Neovim headless against `nvim/`, and runs `stylua --check`. Locally those need `shellcheck`, `nvim`, `stylua` and `RUN_NVIM_SMOKE=1`; the check only warns when an optional tool is missing.
 
