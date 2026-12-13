@@ -1,4 +1,4 @@
-.PHONY: help check check-smoke setup setup-dry-run setup-links setup-bootstrap setup-pi setup-pi-dry-run doctor fmt install-macos install-debian install-centos
+.PHONY: help check check-smoke test-setup setup setup-dry-run setup-links setup-bootstrap setup-pi setup-pi-dry-run doctor fmt install-macos install-debian install-centos
 
 help:
 	@echo "Machine setup:"
@@ -16,7 +16,8 @@ help:
 	@echo "  make setup-pi-dry-run - Preview Pi config changes"
 	@echo ""
 	@echo "Repo development:"
-	@echo "  make check           - Static repo checks: syntax/lint/format (fast; run locally before pushing)"
+	@echo "  make check           - Repo checks: syntax/lint/format + setup integration tests (fast; run locally before pushing)"
+	@echo "  make test-setup      - Only the setup integration tests (throwaway HOME, offline; part of check)"
 	@echo "  make check-smoke     - check + boot Neovim headless with plugins (slow; what CI runs)"
 	@echo "  make fmt             - Format Neovim Lua config with stylua"
 	@echo ""
@@ -56,6 +57,9 @@ doctor:
 
 check:
 	bash bin/check.sh
+
+test-setup:
+	bash bin/test_setup.sh
 
 check-smoke:
 	RUN_NVIM_SMOKE=1 bash bin/check.sh

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Repository health checks for these dotfiles.
-# Safe by default: parses configs and scripts, but does not install tools or
-# write into the user's home directory.
+# Safe by default: parses configs and scripts, and runs the setup integration
+# tests in a throwaway HOME, but does not install tools or write into the
+# user's home directory.
 
 set -euo pipefail
 
@@ -168,6 +169,9 @@ if command -v stylua >/dev/null 2>&1; then
 else
   warn "stylua not found; skipping Lua format check (brew install stylua / cargo install stylua)"
 fi
+
+info "setup integration tests"
+run_check "bin/test_setup.sh" bash bin/test_setup.sh
 
 info "Neovim smoke test"
 if [[ "${RUN_NVIM_SMOKE:-0}" == "1" ]]; then
