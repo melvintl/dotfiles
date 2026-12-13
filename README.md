@@ -135,6 +135,8 @@ Run the non-destructive repo checks before pushing changes:
 make check
 ```
 
+Besides syntax, lint and format checks, it runs the setup integration tests (`bin/test_setup.sh`, also `make test-setup`): the real `make setup` and `make setup-dry-run` against a throwaway `HOME` with `git clone` stubbed, so they are offline and never touch your home directory. They cover fresh links, backups of existing configs, idempotent reruns, dry-run and broken symlinks; a link added to the setup manifest needs a matching `EXPECTED_LINKS` entry in the test.
+
 The same check runs in GitHub Actions, where it also runs ShellCheck, starts Neovim headless against `nvim/`, and runs `stylua --check`. Locally those need `shellcheck`, `nvim`, `stylua` and `RUN_NVIM_SMOKE=1`; the check only warns when an optional tool is missing.
 
 Format the Neovim config with `make fmt` (settings in `.stylua.toml`).

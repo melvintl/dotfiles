@@ -111,7 +111,10 @@ write_file() {
   local target="$1"
   local content="$2"
 
-  if [[ -f "$target" ]] && [[ "$(<"$target")" == "$content" ]]; then
+  # cmp, not "$(<file)": command substitution strips the trailing newline, so
+  # content ending in one would never compare equal.
+  # ! -L: a symlink whose content matches is still not the independent file we want
+  if [[ -f "$target" && ! -L "$target" ]] && printf '%s' "$content" | cmp -s - "$target"; then
     log "$target already up to date"
     return 0
   fi
