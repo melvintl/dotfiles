@@ -260,13 +260,9 @@ doctor() {
   fi
 
   echo "==> tools"
-  for cmd in git zsh tmux nvim rg fd fzf jq lazygit delta glow leaf hunk workmux terraform terraform-ls tflint; do
-    if command -v "$cmd" >/dev/null 2>&1; then
-      printf 'ok: %s found\n' "$cmd"
-    else
-      printf 'warn: %s not found\n' "$cmd"
-    fi
-  done
+  # shellcheck source=bin/doctor_tools.sh
+  source "$DOTFILES/bin/doctor_tools.sh"
+  doctor_tools
 }
 
 link_configs() {

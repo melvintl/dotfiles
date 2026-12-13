@@ -1,4 +1,4 @@
-.PHONY: help check check-smoke test-setup setup setup-dry-run setup-links setup-bootstrap setup-pi setup-pi-dry-run doctor fmt install-macos install-debian install-centos
+.PHONY: help check check-smoke test-setup test-doctor setup setup-dry-run setup-links setup-bootstrap setup-pi setup-pi-dry-run doctor fmt install-macos install-debian install-centos
 
 help:
 	@echo "Machine setup:"
@@ -9,7 +9,7 @@ help:
 	@echo "  make setup-dry-run   - Preview what setup would change"
 	@echo "  make setup-links     - Setup subset: symlink/copy configs only"
 	@echo "  make setup-bootstrap - Setup subset: clone shell/tmux deps only"
-	@echo "  make doctor          - Report dotfile link/tool status"
+	@echo "  make doctor          - Report links, tool versions and config requirements"
 	@echo ""
 	@echo "Pi setup (optional):"
 	@echo "  make setup-pi         - Apply Pi config (separate from setup)"
@@ -18,6 +18,7 @@ help:
 	@echo "Repo development:"
 	@echo "  make check           - Repo checks: syntax/lint/format + setup integration tests (fast; run locally before pushing)"
 	@echo "  make test-setup      - Only the setup integration tests (throwaway HOME, offline; part of check)"
+	@echo "  make test-doctor     - Only the doctor regression tests (isolated tools/HOME, offline; part of check)"
 	@echo "  make check-smoke     - check + boot Neovim headless with plugins (slow; what CI runs)"
 	@echo "  make fmt             - Format Neovim Lua config with stylua"
 	@echo ""
@@ -60,6 +61,9 @@ check:
 
 test-setup:
 	bash bin/test_setup.sh
+
+test-doctor:
+	python3 -B -m unittest discover -s tests -p 'test_doctor.py'
 
 check-smoke:
 	RUN_NVIM_SMOKE=1 bash bin/check.sh

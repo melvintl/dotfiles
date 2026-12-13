@@ -82,7 +82,7 @@ Notes:
 - `hunk` isn't packaged on apt: `curl -fsSL https://hunk.dev/install.sh | sh` (standalone binary in `~/.hunk`) or `mise use -g hunk`.
 - `difftastic` (`difft`, behind the `git dft` alias) isn't packaged on apt — install via `cargo install --locked difftastic`.
 - Kanata isn't packaged on apt; grab the latest release binary from <https://github.com/jtroo/kanata/releases> if you want it on Linux.
-- `tree-sitter` CLI (needed by nvim-treesitter to build parsers) isn't packaged on apt — install via `npm install -g tree-sitter-cli` or `cargo install tree-sitter-cli`.
+- `tree-sitter` CLI >= 0.26.1 (needed by the pinned nvim-treesitter to build parsers): use `cargo install tree-sitter-cli` if apt has no sufficiently new package. Upstream explicitly excludes npm installs; see [requirements](nvim/README.md#other-binaries-that-are-required).
 - Terraform isn't in Debian/Ubuntu's repos. Either add [HashiCorp's apt repo](https://developer.hashicorp.com/terraform/install#linux) (`sudo apt install terraform terraform-ls`) or use mise (see [Terraform](#terraform)). `tflint`: `mise use -g tflint` or its [install script](https://github.com/terraform-linters/tflint#installation).
 - `workmux` isn't packaged on apt — install via `curl -fsSL https://raw.githubusercontent.com/raine/workmux/main/scripts/install.sh | bash`, `cargo install workmux`, or Homebrew on Linux (`brew install raine/workmux/workmux`).
 

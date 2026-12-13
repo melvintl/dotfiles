@@ -15,14 +15,16 @@ Install these with your system's package manager:
 
 - `git`, `make` and a C compiler: lazy.nvim clones plugins and some have a
   build step.
-- `tree-sitter` CLI: the nvim-treesitter `main` branch shells out to it to
+- `tree-sitter` CLI >= 0.26.1: the
+  [pinned nvim-treesitter `main` branch](https://github.com/nvim-treesitter/nvim-treesitter/blob/9a168f6357ed21c3a636e1727bc7d382abc451b8/README.md#requirements)
+  shells out to it to
   build parsers. Without it, every startup re-downloads all parsers and fails
   compiling with `ENOENT: no such file or directory (cmd): 'tree-sitter'`.
   - macOS: `brew install tree-sitter-cli` — note the `-cli` suffix; the plain
     `tree-sitter` formula is only the C library and ships no binary.
   - Arch: `sudo pacman -S tree-sitter-cli`
-  - Debian/Ubuntu: not packaged; use `npm install -g tree-sitter-cli` or
-    `cargo install tree-sitter-cli`.
+  - Debian/Ubuntu: use `cargo install tree-sitter-cli` if no sufficiently new
+    package is available. Upstream explicitly requires a non-npm installation.
 - `ripgrep`: used by Telescope live grep.
 - `fzf` and `direnv`: optional, used outside Neovim.
 

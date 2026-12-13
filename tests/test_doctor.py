@@ -1,0 +1,257 @@
+"""Offline doctor regression tests: isolated PATH/HOME, no real app startup."""
+
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class DoctorTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="dotfiles-doctor-")
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.tools = self.base / "bin"
+        self.tools.mkdir()
+        self.calls = self.base / "calls"
+        self.make = shutil.which("make")
+        self.assertIsNotNone(self.make)
+        # Only the portable utilities doctor needs; host applications cannot
+        # leak into the fixture, regardless of what CI/the developer installed.
+        for cmd in ("bash", "dirname", "date", "awk", "readlink", "cmp"):
+            source = shutil.which(cmd)
+            self.assertIsNotNone(source, cmd)
+            (self.tools / cmd).symlink_to(source)
+        self.env = {
+            "HOME": str(self.home),
+            "PATH": str(self.tools),
+            "LC_ALL": "C",
+            "AGENT_SKILLS_DIR": str(self.base / "no-agent-skills"),
+        }
+
+    def stub(self, cmd, output, code=0, stderr=""):
+        flag = "-V" if cmd == "tmux" else "--version"
+        path = self.tools / cmd
+        path.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' {shlex.quote(cmd)} \"$*\" >> {shlex.quote(str(self.calls))}\n"
+            f"[ \"$#\" = 1 ] && [ \"$1\" = {shlex.quote(flag)} ] || exit 99\n"
+            f"printf '%s' {shlex.quote(stderr)} >&2\n"
+            f"printf '%s\\n' {shlex.quote(output)}\nexit {code}\n"
+        )
+        path.chmod(0o755)
+
+    def snapshot(self):
+        return {
+            str(p.relative_to(self.home)): (
+                p.lstat().st_mode,
+                p.lstat().st_mtime_ns,
+                os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None,
+            )
+            for p in [self.home, *self.home.rglob("*")]
+        }
+
+    def doctor(self):
+        before = self.snapshot()
+        result = subprocess.run(
+            [self.make, "--no-print-directory", "-s", "doctor"],
+            cwd=ROOT, env=self.env, text=True, capture_output=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(self.snapshot(), before, "doctor changed HOME")
+        self.assertIn("==> copied configs", result.stdout)
+        self.assertIn("warn: tflint not found", result.stdout)  # report completes
+        return result.stdout
+
+    def test_absent_tools(self):
+        output = self.doctor()
+        for cmd, minimum in (("nvim", "0.12.0"), ("tmux", "3.5"),
+                             ("fzf", "0.48.0"), ("tree-sitter", "0.26.1")):
+            self.assertIn(f"warn: {cmd} not found (>= {minimum};", output)
+        self.assertIn("warn: stylua not found (optional repo development; no minimum specified", output)
+        self.assertIn("cargo install tree-sitter-cli (not npm", output)
+        self.assertIn("install/upgrade tmux >= 3.5 (brew install tmux / apt install tmux", output)
+        self.assertIn("install/upgrade fzf >= 0.48 (brew install fzf; Linux upstream install: see INSTALL.md)", output)
+        self.assertFalse(self.calls.exists())
+
+    def test_minimum_and_newer_versions(self):
+        for versions in (
+            ("0.12.0", "3.5", "0.48.0", "0.26.1", "2.4.0"),
+            ("0.12.0-dev-123+abc", "3.5a", "0.60.3", "0.26.2", "2.5.0"),
+            ("1.0.0", "10.1", "1.0.0", "1.0.0", "10.0.0"),
+            ("0.12.10", "3.10", "0.100.0", "0.26.10", "2.4.1"),
+        ):
+            with self.subTest(versions=versions):
+                nvim, tmux, fzf, tree, stylua = versions
+                for cmd, raw in (("nvim", f"NVIM v{nvim}\nBuild type: Release"),
+                                 ("tmux", f"tmux {tmux}"),
+                                 ("fzf", f"{fzf} (abc123)"),
+                                 ("tree-sitter", f"tree-sitter {tree} (abc123)"),
+                                 ("stylua", f"stylua {stylua}")):
+                    self.stub(cmd, raw)
+                output = self.doctor()
+                for cmd, version in zip(("nvim", "tmux", "fzf", "tree-sitter", "stylua"), versions):
+                    self.assertIn(f"ok: {cmd} {version} (", output)
+                self.assertNotIn("legacy fallback", output)
+
+    def test_two_part_fzf_versions(self):
+        for raw, version in (("0.48", "0.48"), ("0.48 (build)", "0.48"),
+                             ("0.100", "0.100"), ("1.0", "1.0")):
+            with self.subTest(raw=raw):
+                self.stub("fzf", raw)
+                output = self.doctor()
+                self.assertIn(f"ok: fzf {version} (>= 0.48.0;", output)
+                self.assertNotIn("legacy fallback", output)
+        for raw in ("0.29", "0.29 (debian)"):
+            with self.subTest(raw=raw):
+                self.stub("fzf", raw)
+                output = self.doctor()
+                self.assertIn("warn: fzf 0.29 (>= 0.48.0;", output)
+                self.assertIn("install/upgrade fzf", output)
+                (self.home / ".fzf.zsh").write_text("exit 73\n")
+                output = self.doctor()
+                self.assertIn("ok: fzf 0.29 (>= 0.48.0;", output)
+                self.assertIn("legacy fallback ~/.fzf.zsh available", output)
+                (self.home / ".fzf.zsh").unlink()
+
+    def test_version_stdout_with_stderr_warnings(self):
+        for cmd, raw, version in (
+            ("nvim", "NVIM v0.12.0", "0.12.0"),
+            ("tmux", "tmux 3.5a", "3.5a"),
+            ("fzf", "0.48", "0.48"),
+            ("tree-sitter", "tree-sitter 0.26.1", "0.26.1"),
+            ("stylua", "stylua 2.4.0", "2.4.0"),
+        ):
+            with self.subTest(cmd=cmd):
+                self.stub(cmd, raw, stderr="loader warning before version\\n")
+                output = self.doctor()
+                self.assertIn(f"ok: {cmd} {version} (", output)
+                self.assertNotIn("loader warning", output)
+                # Valid-looking stdout must not override a failed exit status.
+                self.stub(cmd, raw, code=1, stderr="loader warning\\n")
+                self.assertIn(f"warn: {cmd} version probe failed", self.doctor())
+        self.stub("fzf", "", stderr="0.48\\n")
+        self.assertIn("warn: fzf version unknown", self.doctor())
+
+    def test_old_prereleases_use_minimum_check_first(self):
+        for cmd, raw, version in (
+            ("nvim", "NVIM v0.11.0-rc1", "0.11.0-rc1"),
+            ("tmux", "tmux 3.4-rc1", "3.4-rc1"),
+            ("fzf", "0.29-beta.1 (debian)", "0.29-beta.1"),
+            ("tree-sitter", "tree-sitter 0.26.0-rc.1", "0.26.0-rc.1"),
+        ):
+            with self.subTest(cmd=cmd):
+                self.stub(cmd, raw)
+                output = self.doctor()
+                line = next(line for line in output.splitlines() if line.startswith(f"warn: {cmd} "))
+                self.assertIn(f"warn: {cmd} {version} (>=", line)
+                self.assertNotIn("prerelease compatibility unverified", line)
+                self.assertIn("install", line)
+        (self.home / ".fzf.zsh").write_text("exit 73\n")
+        self.assertIn("ok: fzf 0.29-beta.1", self.doctor())
+        self.assertIn("legacy fallback ~/.fzf.zsh available", self.doctor())
+
+    def test_old_versions_and_legacy_fzf(self):
+        for cmd, raw in (("nvim", "NVIM v0.11.5"), ("tmux", "tmux 3.1c"),
+                         ("fzf", "0.47.0 (old)"), ("tree-sitter", "tree-sitter 0.26.0")):
+            self.stub(cmd, raw)
+        output = self.doctor()
+        for cmd in ("nvim", "tmux", "fzf", "tree-sitter"):
+            self.assertIn(f"warn: {cmd} ", output)
+        self.assertIn("upgrade tmux", output)
+        self.assertIn("upgrade fzf", output)
+        self.assertIn("install Neovim >= 0.12", output)
+        # The old header claimed 3.2, but extended-keys-format needs 3.5.
+        for version in ("3.2", "3.2a", "3.3a", "3.4"):
+            self.stub("tmux", f"tmux {version}")
+            self.assertIn(f"warn: tmux {version} (>= 3.5;", self.doctor())
+        # Must be checked, not sourced; the real rc uses -f, too.
+        (self.home / ".fzf.zsh").write_text("exit 73\n")
+        output = self.doctor()
+        self.assertIn("ok: fzf 0.47.0", output)
+        self.assertIn("legacy fallback ~/.fzf.zsh available", output)
+        (self.tools / "fzf").unlink()
+        self.assertIn("warn: fzf not found", self.doctor())
+
+    def test_unparseable_empty_and_failed_probes(self):
+        for raw, code in (("", 0), ("broken 9.99.99", 0), ("0.48.bad", 0),
+                          ("0.48.0.1", 0), ("0.48.0oops", 0),
+                          ("0.48.0", 7), ("cannot run", 2)):
+            with self.subTest(raw=raw, code=code):
+                self.stub("fzf", raw, code)
+                output = self.doctor()
+                expected = "probe failed" if code else "unknown"
+                self.assertIn(f"warn: fzf version {expected}", output)
+                self.assertNotIn("ok: fzf", output)
+        for cmd, raw in (("nvim", "NVIM vgarbage"), ("tmux", "tmux next-3.7"),
+                         ("tree-sitter", "tree-sitter unknown"), ("stylua", "stylua ?")):
+            self.stub(cmd, raw)
+        output = self.doctor()
+        for cmd in ("nvim", "tmux", "tree-sitter", "stylua"):
+            self.assertIn(f"warn: {cmd} version unknown", output)
+
+    def test_prereleases_and_optional_stylua(self):
+        for cmd, raw in (("nvim", "NVIM v0.12.0-rc1"), ("tmux", "tmux 3.5-rc1"),
+                         ("fzf", "0.48.0-beta.1"), ("tree-sitter", "tree-sitter 0.26.1-rc.1")):
+            self.stub(cmd, raw)
+        self.stub("stylua", "stylua 0.1.0")  # optional; not compared to CI's pin
+        output = self.doctor()
+        for cmd in ("nvim", "tmux", "fzf", "tree-sitter"):
+            self.assertIn(f"warn: {cmd} ", output)
+            self.assertNotIn(f"ok: {cmd} ", output)
+        self.assertEqual(output.count("prerelease compatibility unverified"), 4)
+        self.assertIn("ok: stylua 0.1.0 (optional repo development; no minimum specified", output)
+        self.stub("nvim", "NVIM v0.12.0-nightly+abc")
+        self.stub("tmux", "tmux 3.5a")
+        self.stub("fzf", "0.48.0+build.1")
+        self.assertIn("ok: nvim 0.12.0-nightly+abc", self.doctor())
+        self.assertIn("ok: tmux 3.5a", self.doctor())
+        self.assertIn("ok: fzf 0.48.0+build.1", self.doctor())
+
+    def test_all_probes_fail_without_stopping(self):
+        for cmd, raw in (("nvim", "NVIM v0.12.0"), ("tmux", "tmux 3.3a"),
+                         ("fzf", "0.48.0"), ("tree-sitter", "tree-sitter 0.26.1"),
+                         ("stylua", "stylua 2.4.0")):
+            self.stub(cmd, raw, 1)
+        output = self.doctor()
+        for cmd in ("nvim", "tmux", "fzf", "tree-sitter", "stylua"):
+            self.assertIn(f"warn: {cmd} version probe failed", output)
+            self.assertNotIn(f"ok: {cmd}", output)
+        self.assertEqual(self.calls.read_text().splitlines(), [
+            "nvim", "--version", "tmux", "-V", "fzf", "--version",
+            "tree-sitter", "--version", "stylua", "--version",
+        ])
+
+    def test_existing_link_and_copy_diagnostics(self):
+        (self.home / ".bashrc").symlink_to(ROOT / ".bashrc")
+        (self.home / ".gitconfig").write_text("local config\n")
+        (self.home / ".gitignore").symlink_to(self.home / "missing-target")
+        config = self.home / ".config"
+        (config / "yamllint").mkdir(parents=True)
+        shutil.copyfile(ROOT / ".config/yamllint/config", config / "yamllint/config")
+        (config / "pgcli").mkdir()
+        (config / "pgcli/config").write_text("different\n")
+        (config / "tmux").mkdir()
+        (config / "tmux/tmux.conf").write_text("# managed elsewhere\n")
+        output = self.doctor()
+        self.assertIn(f"ok: {self.home}/.bashrc -> {ROOT}/.bashrc", output)
+        self.assertIn(f"warn: {self.home}/.gitconfig exists but does not link", output)
+        self.assertIn(f"warn: {self.home}/.gitignore exists but does not link", output)
+        self.assertIn(f"ok: {config}/yamllint/config matches", output)
+        self.assertIn(f"warn: {config}/pgcli/config exists but differs", output)
+        self.assertIn("setup leaves ~/.tmux.conf alone", output)
+        self.assertIn("==> agent skills", output)
+        self.assertIn("warn: no agent-skills repo", output)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -129,11 +129,11 @@ else
   warn "python3 not found; skipping TOML config parse checks"
 fi
 
-info "Pi Box tests"
+info "Python regression tests"
 if command -v python3 >/dev/null 2>&1; then
-  run_check "Pi Box and setup tests" python3 -B -m unittest discover -s tests
+  run_check "Pi Box, setup and doctor tests" python3 -B -m unittest discover -s tests
 else
-  warn "python3 not found; skipping Pi Box tests"
+  warn "python3 not found; skipping Python regression tests"
 fi
 
 info "Lua syntax"
