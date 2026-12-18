@@ -1,0 +1,58 @@
+<p class="pv-lead"><strong>A cache miss reads storage, then fills the cache.</strong> Step through the same picture to see the state change.</p>
+<figure class="pv-figure" id="cache-replay">
+  <div class="pv-scroll" tabindex="0" role="region" aria-label="Cache miss replay, scroll horizontally">
+    <svg class="pv-diagram" style="--pv-min-width:700px" viewBox="0 0 800 235" role="img" aria-label="API looks up a key in cache, reads the database on a miss, then fills cache.">
+      <defs><marker id="replay-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1L9 5L0 9" fill="none" stroke="var(--soft)" stroke-width="1.5"/></marker></defs>
+      <g marker-end="url(#replay-arrow)">
+        <path class="pv-edge" id="lookup" d="M190 70H320"/>
+        <path class="pv-edge" id="read" d="M110 110V170H610"/>
+        <path class="pv-edge is-async" id="fill" d="M190 90H320"/>
+      </g>
+      <text class="pv-edge-label" x="213" y="55">looks up</text>
+      <text class="pv-edge-label" x="450" y="155">miss: reads row</text>
+      <text class="pv-edge-label" x="213" y="126">fills cache</text>
+      <g data-pv-node><rect class="pv-node" x="30" y="30" width="160" height="80" rx="6"/><text class="pv-label" x="55" y="75">API</text></g>
+      <g data-pv-node><rect class="pv-node" x="320" y="30" width="180" height="80" rx="6"/><text class="pv-label" x="345" y="65">Cache</text><text class="pv-note" x="345" y="90" id="cache-state">key filled</text></g>
+      <g data-pv-node><rect class="pv-node" x="610" y="135" width="170" height="70" rx="6"/><text class="pv-label" x="635" y="175">Database</text></g>
+    </svg>
+  </div>
+  <div class="pv-controls" hidden>
+    <button type="button" id="previous">Previous</button>
+    <label for="cache-step">Step</label>
+    <input id="cache-step" type="range" min="0" max="3" value="3">
+    <button type="button" id="next">Next</button>
+    <button type="button" id="overview">Overview</button>
+  </div>
+  <p id="cache-caption" aria-live="polite">Complete picture: lookup, database read, cache fill.</p>
+  <figcaption>Illustrative successful miss. The API performs all operations; database return hops, errors, expiry and concurrent requests are omitted. Without JavaScript, the full picture stays visible.</figcaption>
+</figure>
+<style>
+  #cache-replay .pv-controls[hidden] { display: none; }
+</style>
+<script>
+const root = document.getElementById("cache-replay");
+const slider = root.querySelector("#cache-step");
+const stages = [
+  { edge: "lookup", state: "checking key", text: "1 / 3 · The API looks up the key." },
+  { edge: "read", state: "no key", text: "2 / 3 · The key is missing, so the API reads the database." },
+  { edge: "fill", state: "key filled", text: "3 / 3 · The API fills the cache for the next read." },
+  { edge: null, state: "key filled", text: "Complete picture: lookup, database read, cache fill." }
+];
+function showStep(index) {
+  const stage = stages[index];
+  slider.value = index;
+  root.querySelectorAll(".pv-edge").forEach((edge) => {
+    edge.classList.toggle("is-key", edge.id === stage.edge);
+  });
+  root.querySelector("#cache-state").textContent = stage.state;
+  root.querySelector("#cache-caption").textContent = stage.text;
+  root.querySelector("#previous").disabled = index === 0;
+  root.querySelector("#next").disabled = index === 3;
+}
+slider.addEventListener("input", () => showStep(Number(slider.value)));
+root.querySelector("#previous").addEventListener("click", () => showStep(Math.max(0, Number(slider.value) - 1)));
+root.querySelector("#next").addEventListener("click", () => showStep(Math.min(3, Number(slider.value) + 1)));
+root.querySelector("#overview").addEventListener("click", () => showStep(3));
+root.querySelector(".pv-controls").hidden = false;
+showStep(3);
+</script>

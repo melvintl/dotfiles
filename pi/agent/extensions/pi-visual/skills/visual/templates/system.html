@@ -1,0 +1,41 @@
+<p class="pv-lead"><strong>Cache hits skip the database.</strong> Only a miss reads storage and refills the cache.</p>
+<figure class="pv-figure">
+  <div class="pv-scroll" tabindex="0" role="region" aria-label="Cache read path, scroll horizontally">
+    <svg class="pv-diagram" style="--pv-min-width:900px" viewBox="0 0 1000 310" role="img" aria-label="API reads cache. A hit returns immediately. A miss reads the database, then refills cache.">
+      <defs>
+        <marker id="cache-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+          <path d="M0 1L9 5L0 9" fill="none" stroke="var(--soft)" stroke-width="1.5"/>
+        </marker>
+      </defs>
+      <g marker-end="url(#cache-arrow)">
+        <path class="pv-edge is-key" d="M210 80H430"/>
+        <path class="pv-edge" d="M610 80H810"/>
+        <path class="pv-edge" d="M110 120V220H810"/>
+        <path class="pv-edge is-async" d="M210 100H430"/>
+      </g>
+      <text class="pv-edge-label" x="275" y="66">looks up key</text>
+      <text class="pv-edge-label" x="665" y="66">hit: returns</text>
+      <text class="pv-edge-label" x="565" y="206">miss: reads row</text>
+      <text class="pv-edge-label" x="260" y="146">API fills cache</text>
+      <g data-pv-node>
+        <rect class="pv-node is-key" x="30" y="40" width="180" height="80" rx="6"/>
+        <text class="pv-label" x="55" y="76">API</text>
+        <text class="pv-note" x="55" y="100">receives request</text>
+      </g>
+      <g data-pv-node>
+        <rect class="pv-node" x="430" y="40" width="180" height="80" rx="6"/>
+        <text class="pv-label" x="455" y="76">Cache</text>
+        <text class="pv-note" x="455" y="100">checks the key</text>
+      </g>
+      <g data-pv-node>
+        <rect class="pv-node" x="810" y="40" width="170" height="80" rx="6"/>
+        <text class="pv-label" x="835" y="85">Response</text>
+      </g>
+      <g data-pv-node>
+        <rect class="pv-node" x="810" y="185" width="170" height="65" rx="6"/>
+        <text class="pv-label" x="830" y="224">Database</text>
+      </g>
+    </svg>
+  </div>
+  <figcaption>Illustrative cache-aside read path. The API reads storage and fills cache. Dashed line = refill; database return hops, errors and concurrent writes are omitted.</figcaption>
+</figure>

@@ -16,6 +16,7 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { COMPONENT_CSS } from "./components.ts";
 
 const MAX_BODY_BYTES = 1_000_000;
 const MAX_SUMMARY_LENGTH = 240;
@@ -125,7 +126,7 @@ function pageShell(visual: Visual, now: Date): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${CSP}">
 <title>${title}</title>
-${summary ? `<meta name="description" content="${escapeHtml(summary)}">\n` : ""}<style>${BASE_CSS}</style>
+${summary ? `<meta name="description" content="${escapeHtml(summary)}">\n` : ""}<style>${BASE_CSS}\n${COMPONENT_CSS}</style>
 </head>
 <body>
 <header class="pv"><h1>${title}</h1><span><time datetime="${now.toISOString()}">${date} ${hh}:${mm}</time> · <a href="index.html">all</a></span></header>
