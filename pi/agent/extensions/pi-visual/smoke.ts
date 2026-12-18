@@ -145,7 +145,7 @@ try {
 	}
 
 	let browserAvailable = false;
-	for (const template of ["system", "graph", "comparison", "metrics", "stepper"]) {
+	for (const template of ["system", "graph", "comparison", "metrics", "stepper", "waterfall"]) {
 		const body = readFileSync(new URL(`./skills/visual/templates/${template}.html`, import.meta.url), "utf8");
 		const fixture = saveVisual(dir, { title: template, html: body }, now);
 		const result = await checkVisual(fixture.file);

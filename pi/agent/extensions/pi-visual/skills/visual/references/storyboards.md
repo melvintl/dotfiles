@@ -73,6 +73,13 @@ matter, not the format.
 - **Architecture:** placement means component grouping; edges mean communication.
 - **Directory tree:** indentation means ownership or containment, not elapsed time.
 - **Sequence:** lanes mean participants; vertical position means order or time.
+- **Trace waterfall:** every lane shares an elapsed-time axis. Bar position shows when
+  a span starts and bar width shows how long it lasts. Use it instead of a sequence
+  diagram when overlap or latency is the point. Use trace timestamps on a common clock
+  (or normalised offsets); label illustrative timings as such. Draw dependencies only
+  when supported by trace evidence or known control flow: overlap is not proof of
+  waiting, and parallel durations do not add to wall-clock time. See
+  [`waterfall.html`](../templates/waterfall.html).
 - **Decision tree:** branching means mutually distinguished outcomes; label conditions.
 - **State diagram:** nodes are valid states; edges are events or transitions, not work tasks.
 - **Timeline:** position means chronology; version or approval markers stay attached to
@@ -131,7 +138,7 @@ Judge the output against the supplied facts and the reader's effort:
 - No facts, metrics or interactions were invented to make the page more varied.
 - The result is easier to understand, not merely more visually diverse.
 
-The four bundled HTML templates remain rendering fixtures. They do not by themselves test
+The bundled HTML templates remain rendering fixtures. They do not by themselves test
 whether an agent can compose a varied, accurate long document. The prompt above needs a
 fresh generation and human or model judgement; passing browser checks is not that evidence.
 Also use the bare broad prompts and explicit brief/narrow controls in `depth.md`. This

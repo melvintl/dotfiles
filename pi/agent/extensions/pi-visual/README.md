@@ -14,7 +14,7 @@ page's description metadata. Pages without summaries remain supported.
 | `check.ts` | Dependency-free Chrome CDP check: runtime errors, layout, drawing defects, whether the page is visual at all, and first-screen plus figures-only captures |
 | `server.ts` | Static `.html`-only server on `127.0.0.1`. A second pi session reuses the running server. No pi imports |
 | `index.ts` | pi wrapper: the `render_ui` tool, the `/visuals` command, and the skill path |
-| `skills/visual/SKILL.md` | Visual-first workflow; matching design/library/graph references and five reusable body templates |
+| `skills/visual/SKILL.md` | Visual-first workflow; matching design/library/graph references and reusable body templates |
 | `smoke.ts` | Core/server checks plus clean and intentionally broken browser fixtures: `node pi/agent/extensions/pi-visual/smoke.ts` |
 
 Pages go to `~/.pi/agent/visuals/`; `http://localhost:4178/` lists them newest
@@ -37,7 +37,8 @@ For the phone, run `tailscale serve --bg 4178` and set `PI_VISUAL_URL` to the
 ## Visual quality loop
 
 New pages include opt-in `.pv-*` components. The skill supplies system, before/after,
-metrics and step-through templates, with a focused design guide and library recipes.
+metrics, step-through and [trace waterfall](skills/visual/templates/waterfall.html)
+templates, with a focused design guide and library recipes.
 The shell retains One Dark, existing fonts, CSP, output directory and publishing API.
 For broad repository/system explanations, the skill defaults to overview **then**
 implementation mechanisms, concrete paths, state, branches and evidence. Explicit brief

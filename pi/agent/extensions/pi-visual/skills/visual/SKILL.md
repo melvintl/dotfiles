@@ -65,7 +65,8 @@ can still produce the same monotonous boxes. Do not add libraries or chart types
 | What an option adds or removes | Same-scale before/after or small multiples | `templates/comparison.html` |
 | Measurements or category differences | Bars, lines, small charts beside key values | `templates/metrics.html` |
 | Ordered work | Flow or a step-through of one picture | `templates/stepper.html` |
-| Who calls whom, and when | Sequence diagram or swimlanes | Inline SVG or Mermaid sequence |
+| Who calls whom, and in what order | Sequence diagram or swimlanes | Inline SVG or Mermaid sequence |
+| Which spans overlap, and what holds up completion? | Trace waterfall with a shared elapsed-time axis | `templates/waterfall.html` |
 | Which branch is taken, and why | Decision tree with labelled exits | `pv.graph`, `direction: "down"` |
 | Valid states and transitions | State diagram; optional event replay | `pv.graph` with `shape: "pill"` |
 | Revisions, time windows or milestones | Timeline with version/event markers | HTML/CSS or inline SVG |
@@ -213,11 +214,12 @@ handoff, not the HTML explanation. Do not repeat the page in prose. Answer a fol
 
 ## Regression prompts
 
-When changing this skill or its shared components, reuse the five bundled templates as
+When changing this skill or its shared components, reuse the bundled templates as
 rendering fixtures and try the same questions before/after: explain a cache miss, compare
-a direct call with a queue, show measured before/after results, and step through a state
-change. Also use the multi-section repository walkthrough in `references/storyboards.md`
-to review document-level composition. Browser checks catch rendering defects, not whether
+a direct call with a queue, show measured before/after results, step through a state
+change, and identify the span that gates a response despite parallel work. Also use the
+multi-section repository walkthrough in `references/storyboards.md` to review document-level
+composition. Browser checks catch rendering defects, not whether
 the agent chose the right visual concept. Keep facts fixed; correctness must not regress
 for visual polish. Also test the underspecified broad requests and explicit brief controls
 and cross-topic composition regressions in `references/depth.md`; the detailed storyboard

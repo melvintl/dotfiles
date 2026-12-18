@@ -1,0 +1,36 @@
+<p class="pv-lead"><strong>The database read gates the response.</strong> The cache lookup runs in parallel but finishes earlier.</p>
+<figure class="pv-figure">
+  <div class="pv-scroll" tabindex="0" role="region" aria-label="Request timing, scroll horizontally">
+    <svg class="pv-diagram" style="--pv-min-width:860px" viewBox="0 0 960 330" role="img" aria-label="Illustrative 80 millisecond trace. Cache lookup and database read both start at 10 milliseconds. Cache finishes at 30, but the response waits for the database to finish at 70, then completes at 80.">
+      <defs>
+        <marker id="waterfall-wait-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+          <path d="M0 1L9 5L0 9" fill="none" stroke="var(--soft)" stroke-width="1.5"/>
+        </marker>
+      </defs>
+      <!-- Shared scale: x = 186 + 8 * elapsed_ms; bar width = 8 * duration_ms. -->
+      <path d="M186 48V272M346 48V272M506 48V190M506 218V272M666 48V190M666 218V272M826 48V272" fill="none" stroke="var(--line)"/>
+      <path d="M186 272H826M186 272v6M346 272v6M506 272v6M666 272v6M826 272v6" fill="none" stroke="var(--soft)" stroke-width="1.5"/>
+      <g class="pv-note" text-anchor="middle">
+        <text x="186" y="302">0</text>
+        <text x="346" y="302">20</text>
+        <text x="506" y="302">40</text>
+        <text x="666" y="302">60</text>
+        <text x="826" y="302">80 ms</text>
+      </g>
+      <g class="pv-label">
+        <text x="20" y="75">Request</text>
+        <text x="20" y="125">Cache lookup</text>
+        <text x="20" y="175">Database read</text>
+        <text x="20" y="240">Send response</text>
+      </g>
+      <!-- Bars: request [0,80], cache [10,30], database [10,70], response [70,80]. -->
+      <rect x="186" y="58" width="640" height="24" rx="4" fill="var(--soft)" fill-opacity=".45"/>
+      <rect x="266" y="108" width="160" height="24" rx="4" fill="var(--soft)"/>
+      <rect x="266" y="158" width="480" height="24" rx="4" fill="var(--pv-accent)"/>
+      <rect x="746" y="223" width="80" height="24" rx="4" fill="var(--pv-accent)"/>
+      <path d="M746 186V219" fill="none" stroke="var(--soft)" stroke-width="1.5" marker-end="url(#waterfall-wait-arrow)"/>
+      <text class="pv-note" x="728" y="209" text-anchor="end">response waits for database</text>
+    </svg>
+  </div>
+  <figcaption>Illustrative trace, not measured. Both reads start at 10 ms. The cache finishes at 30 ms, and the database finishes at 70 ms. The arrow marks the known dependency: only then can the 10 ms response send begin.</figcaption>
+</figure>
