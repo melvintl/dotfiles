@@ -443,7 +443,11 @@
       "/usr": "allow",
       "/usr/*": "allow",
       "/opt": "allow",
-      "/opt/*": "allow"
+      "/opt/*": "allow",
+      "~/.agents": "allow",
+      "~/.agents/*": "allow",
+      "/var/folders/*/*/T/*": "allow",
+      "/private/var/folders/*/*/T/*": "allow"
     }
   }
 }
