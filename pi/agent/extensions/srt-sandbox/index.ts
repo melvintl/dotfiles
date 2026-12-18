@@ -29,7 +29,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
@@ -49,6 +49,7 @@ type Manager = typeof import("@anthropic-ai/sandbox-runtime").SandboxManager;
 
 const CONFIG_PATH = join(getAgentDir(), "extensions", "srt-sandbox", "config.json");
 const SHELL_SYNTAX = /[;&|`$<>(){}\n\\]/;
+const SANDBOX_TMPDIR = "/tmp/claude";
 const GUIDELINE =
 	"bash runs in an OS sandbox. Run commands normally. If one fails with 'Read-only file system', " +
 	"'Permission denied' on a project file, a missing file under $HOME, or 'CONNECT tunnel failed, " +
@@ -88,6 +89,9 @@ function runtimeConfig(config: SandboxConfig, cwd: string): SandboxRuntimeConfig
 		network: {
 			allowedDomains: config.network?.allowedDomains ?? [],
 			deniedDomains: config.network?.deniedDomains ?? [],
+			// Lets sandboxed commands reach local services (dev servers, Chrome's
+			// debug port for browser-tools). Egress to the internet stays allowlisted.
+			allowLocalBinding: config.network?.allowLocalBinding ?? false,
 		},
 		filesystem: {
 			denyRead: config.filesystem?.denyRead ?? [],
@@ -160,6 +164,8 @@ async function startManager(config: SandboxConfig, cwd: string): Promise<Manager
 		const { SandboxManager } = await import("@anthropic-ai/sandbox-runtime");
 		if (!SandboxManager.isSupportedPlatform()) throw new Error(`unsupported platform ${process.platform}`);
 		await SandboxManager.initialize(runtimeConfig(config, cwd));
+		// The runtime points TMPDIR at /tmp/claude inside the sandbox but does not create it.
+		mkdirSync(SANDBOX_TMPDIR, { recursive: true });
 		excludesFile = writeGitExcludes();
 		manager = SandboxManager;
 		return SandboxManager;
