@@ -114,7 +114,7 @@ make setup-pi-dry-run   # preview changes
 make setup-pi           # apply Pi config
 ```
 
-These targets wrap `bin/pi_setup.sh`, which links the shared config from `pi/agent/` into `~/.pi/agent/` (everything except skills, see [Agent skills](#agent-skills)), backing up conflicting files in `~/.pi/agent.backup-...`. It copies `pi-plan-mode.json` rather than linking it. Re-run `make setup-pi` after pulling changes that add Pi config items or update that copied file. It does not install Pi or extension dependencies; see [INSTALL.md](INSTALL.md#ai-tools) for Pi installation and [pi/SANDBOX.md](pi/SANDBOX.md#setup-on-a-new-machine) for sandbox dependencies.
+These targets wrap `bin/pi_setup.sh`, which links the shared config from `pi/agent/` into `~/.pi/agent/` (everything except skills, see [Agent skills](#agent-skills)), backing up conflicting files in `~/.pi/agent.backup-...`. It copies `pi-plan-mode.json` rather than linking it. It also runs `npm ci` for extensions with a `package-lock.json` (the bash sandbox, `srt-sandbox`), because `node_modules` is gitignored and Pi blocks the bash tool while the sandbox is enabled but missing its dependencies. On Linux it warns if the sandbox's system tools (`bwrap`, `socat`, `rg`) are missing. Re-run `make setup-pi` after pulling changes that add Pi config items, update that copied file, or change an extension's lockfile. It does not install Pi itself; see [INSTALL.md](INSTALL.md#ai-tools). Sandbox setup, policy and troubleshooting are in [pi/SANDBOX.md](pi/SANDBOX.md#setup-on-a-new-machine).
 
 ### Pi Box (optional)
 

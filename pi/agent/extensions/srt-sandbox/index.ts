@@ -25,7 +25,9 @@
  * wins over both. If the sandbox fails to start, bash is blocked rather than
  * run unsandboxed.
  *
- * Setup: `npm install` in this directory. Linux also needs bwrap, socat, rg.
+ * Setup: `make setup-pi` from the repo root runs `npm ci` here (node_modules is
+ * gitignored); without it bash is blocked. Linux also needs bwrap, socat, rg.
+ * Full setup, policy and troubleshooting: pi/SANDBOX.md.
  */
 
 import { spawnSync } from "node:child_process";
