@@ -84,6 +84,32 @@ check_mount_path() {
 }
 check_mount_path "$project"
 
+# Portable stand-ins for GNU `realpath -e` and `realpath --no-symlinks`, which
+# macOS's realpath lacks.
+# Resolve an existing directory, following symlinks.
+resolve_dir() {
+  (cd -P -- "$1" && pwd -P)
+}
+# Normalize an absolute path lexically (drop `.`, `..` and repeated slashes)
+# without touching the filesystem or following symlinks.
+normalize_path() {
+  local part
+  local -a parts=() out=()
+  IFS=/ read -r -d '' -a parts < <(printf '%s' "$1") || true
+  for part in "${parts[@]}"; do
+    case "$part" in
+      ''|.) ;;
+      ..) if (( ${#out[@]} )); then unset 'out[${#out[@]}-1]'; fi ;;
+      *) out+=("$part") ;;
+    esac
+  done
+  if (( ${#out[@]} )); then
+    (IFS=/; printf '/%s\n' "${out[*]}")
+  else
+    printf '/\n'
+  fi
+}
+
 skill_mounts=()
 skill_args=()
 resolved_skills=()
@@ -91,7 +117,7 @@ host_agent_dir="${PI_CODING_AGENT_DIR:-${PI_AGENT_DIR:-$HOME/.pi/agent}}"
 for skill_path in "$host_agent_dir/skills/"* "$HOME/.agents/skills/"*; do
   # Missing roots, broken links, and non-skill entries expose no host files.
   if [[ ! -d "$skill_path" || ! -f "$skill_path/SKILL.md" ]]; then continue; fi
-  skill_source="$(realpath -e -- "$skill_path")"
+  skill_source="$(resolve_dir "$skill_path")"
   check_mount_path "$skill_source"
   # Resolve host discovery symlinks, but never mount their parent directories.
   duplicate=0
@@ -129,7 +155,7 @@ if [[ -f "$project/.git" ]]; then
     if [[ "$git_pointer" != /* ]]; then
       git_pointer="$project/$git_pointer"
     fi
-    if [[ "$(realpath --no-symlinks -- "$git_pointer")" != "$git_dir" ]]; then
+    if [[ "$(normalize_path "$git_pointer")" != "$git_dir" ]]; then
       echo 'pi-box: symlinked Git metadata pointers are unsupported; use canonical Git paths.' >&2
       exit 1
     fi
@@ -141,7 +167,7 @@ if [[ -f "$project/.git" ]]; then
     if [[ "$common_pointer" != /* ]]; then
       common_pointer="$git_dir/$common_pointer"
     fi
-    if [[ "$(realpath --no-symlinks -- "$common_pointer")" != "$candidate" ]]; then
+    if [[ "$(normalize_path "$common_pointer")" != "$candidate" ]]; then
       echo 'pi-box: symlinked commondir pointers are unsupported; use canonical Git paths.' >&2
       exit 1
     fi
