@@ -1,6 +1,6 @@
 {
 	"enabled": true,
-	"unsandboxedCommands": ["git push", "git fetch", "git pull", "gh"],
+	"unsandboxedCommands": ["git push", "git fetch", "git pull", "gh", "tmux", "workmux"],
 	"network": {
 		"allowedDomains": [
 			"github.com",

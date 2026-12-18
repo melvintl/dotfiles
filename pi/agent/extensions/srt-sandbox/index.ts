@@ -48,7 +48,10 @@ type SandboxConfig = Partial<Pick<SandboxRuntimeConfig, "network" | "filesystem"
 type Manager = typeof import("@anthropic-ai/sandbox-runtime").SandboxManager;
 
 const CONFIG_PATH = join(getAgentDir(), "extensions", "srt-sandbox", "config.json");
-const SHELL_SYNTAX = /[;&|`$<>(){}\n\\]/;
+// Anything that could run a second command or redirect keeps a command sandboxed.
+// Braces are not listed: a `{ ...; }` group needs `;` or a newline and `${...}`
+// needs `$`, both caught here, while tmux formats (`-F '#{session_name}'`) need them.
+const SHELL_SYNTAX = /[;&|`$<>()\n\\]/;
 const SANDBOX_TMPDIR = "/tmp/claude";
 const GUIDELINE =
 	"bash runs in an OS sandbox. Run commands normally. If one fails with 'Read-only file system', " +
