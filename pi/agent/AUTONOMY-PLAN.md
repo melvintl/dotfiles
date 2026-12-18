@@ -259,3 +259,11 @@ Config lives in `~/myprojects/dotfiles/pi/agent/` and is symlinked into
   `~/.config` hidden, `.git/hooks` read-only, project writes work, `git
   status` clean, excludes file removed at session end. Typechecked against
   pi-coding-agent 0.87.1.
+- 2026-12-18: retired `extensions/perm-allow.ts` (`/allow`).
+  pi-permission-system 52.1.0 saves a rule from the prompt itself (`p`, with
+  an editable pattern via `e`) into the global or project `config.local.json`,
+  and since 44.x a later scope's rules follow an earlier scope's, so the
+  deny re-adding trick `/allow` relied on is no longer needed. No project
+  `.pi/extensions/pi-permission-system/config.json` written by `/allow`
+  remained under ~/myprojects, ~/code or ~/Work. Same day: srt-sandbox
+  enabled (step 4), with node/python/make/task runners moved to `allow`.
