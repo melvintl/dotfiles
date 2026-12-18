@@ -7,10 +7,6 @@
 # Anything already at a destination that is not the correct symlink is moved
 # into a timestamped backup directory before the link is created.
 #
-# pi-plan-mode.json is copied rather than linked: the extension opens its
-# settings with O_NOFOLLOW and ignores a symlink. Re-run this script after
-# editing it in the repo.
-#
 # Extensions with a package-lock.json (today only srt-sandbox) get their npm
 # dependencies installed with `npm ci`, because node_modules is gitignored.
 # Without them srt-sandbox fails to start and pi blocks the bash tool. The
@@ -35,10 +31,6 @@ LINK_ITEMS=(
   extensions
   prompts
   themes
-)
-
-COPY_ITEMS=(
-  pi-plan-mode.json
 )
 
 dry_run=0
@@ -89,29 +81,6 @@ for item in "${LINK_ITEMS[@]}"; do
 
   echo "link    $item -> $src"
   run ln -s "$src" "$dest"
-done
-
-for item in "${COPY_ITEMS[@]}"; do
-  src="$SRC/$item"
-  dest="$DEST/$item"
-
-  if [[ ! -f "$src" ]]; then
-    echo "skip    $item (missing in dotfiles: $src)"
-    continue
-  fi
-
-  if [[ -f "$dest" && ! -L "$dest" ]] && cmp -s "$src" "$dest"; then
-    echo "ok      $item (copy)"
-    continue
-  fi
-
-  if [[ -e "$dest" || -L "$dest" ]]; then
-    echo "backup  $item -> $BACKUP/"
-    backup "$dest"
-  fi
-
-  echo "copy    $item <- $src"
-  run cp "$src" "$dest"
 done
 
 src="$DOTFILES/bin/pi-box.sh"

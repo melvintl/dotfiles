@@ -81,15 +81,6 @@ Be autonomous about execution, conservative about scope, proportionate about ver
   Report remaining work, external blockers, and any specific input needed.
   Don't assume anyone can answer mid-task.
 
-## Goal mode
-
-- Use goal tools only during an active `/goal` run. Tool visibility isn't
-  activation. Follow the active contract and end through its tools, not silence:
-  `goal_complete` with evidence only when every requirement is verified;
-  `goal_blocked` only when the same evidenced external blocker persists for
-  the required consecutive turns and only the user can resolve it;
-  `goal_wait` only for an arranged external event or safety deadline.
-
 ## Permissions
 
 The permission extension gates every call. In headless runs prompts are denied;

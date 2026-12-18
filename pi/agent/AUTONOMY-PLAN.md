@@ -15,7 +15,7 @@ Config lives in `~/myprojects/dotfiles/pi/agent/` and is symlinked into
 
 ## Order
 
-- [x] 1. pi-goal and pi-lsp (DONE 2026-09-13; pi-lens rejected after review, see log)
+- [x] 1. pi-goal and pi-lsp (DONE 2026-09-13; pi-lens rejected after review; pi-goal removed 2026-12-18, see log)
   - `pi install npm:pi-lens` (or `@narumitw/pi-lsp` for LSP only). Hooks
     `tool_result` on write/edit/bash, feeds formatter, lint and LSP diagnostics
     back to the model. Its subprocesses bypass the bash permission gate; review
@@ -267,3 +267,10 @@ Config lives in `~/myprojects/dotfiles/pi/agent/` and is symlinked into
   `.pi/extensions/pi-permission-system/config.json` written by `/allow`
   remained under ~/myprojects, ~/code or ~/Work. Same day: srt-sandbox
   enabled (step 4), with node/python/make/task runners moved to `allow`.
+- 2026-12-18: removed `@narumitw/pi-goal`, `@narumitw/pi-plan-mode` (and
+  `pi-plan-mode.json`) and `pi-context-view` after a usage review of 217
+  session logs: no goal tool calls or goal state ever, plan mode enabled twice
+  (Sep 13 and 19), `/context` last used Sep 16. Their permission allows and
+  the "Goal mode" section of `APPEND_SYSTEM.md` went with them. Step 1's
+  pi-goal is therefore undone; pi-lsp stays. Pi Box still bundles
+  `pi-context-view` (separate image, `pi/box/package.json`).
