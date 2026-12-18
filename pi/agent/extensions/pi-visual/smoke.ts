@@ -4,13 +4,14 @@
  * pi only loads index.ts from this directory, so this file is never an extension.
  */
 
-import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createServer } from "node:http";
 import { ensureIndex, listPages, resolveRequest, saveVisual, slugify, validate } from "./core.ts";
 import { serve } from "./server.ts";
+import { checkMessage, checkVisual } from "./check.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "pi-visual-"));
 let failures = 0;
@@ -103,6 +104,86 @@ try {
 	}
 	check((await fetch(`http://127.0.0.1:${port}/missing.html`)).status === 404, "missing page is 404");
 	first.close();
+
+	check(page.includes(".pv-node") && page.includes(".pv-columns"), "new pages include opt-in visual components");
+	check(page.includes("prefers-reduced-motion"), "shared figures respect reduced motion");
+	check(page.includes("pre.mermaid { background: transparent"), "Mermaid is not styled as a code block");
+	const originalMode = process.env.PI_VISUAL_CHECK;
+	process.env.PI_VISUAL_CHECK = "0";
+	const disabled = await checkVisual(a.file);
+	check(disabled.status === "skipped" && checkMessage(disabled).includes("Do not claim browser verification"), "disabled browser check is explicitly unverified");
+	if (originalMode === undefined) delete process.env.PI_VISUAL_CHECK;
+	else process.env.PI_VISUAL_CHECK = originalMode;
+	const originalBrowser = process.env.PI_VISUAL_BROWSER;
+	try {
+		process.env.PI_VISUAL_CHECK = "1";
+		process.env.PI_VISUAL_BROWSER = join(dir, "missing-chrome");
+		const missing = await checkVisual(a.file);
+		check(missing.status === "skipped" && missing.skipKind === "unavailable" && missing.screenshots.length === 0, "missing browser reports a skip without losing the page");
+		process.env.PI_VISUAL_BROWSER = process.execPath;
+		const failedBrowser = await checkVisual(a.file);
+		check(failedBrowser.status === "skipped" && failedBrowser.skipKind === "failed", "browser launch/protocol failures are not treated as missing browser");
+		const controller = new AbortController();
+		controller.abort();
+		const cancelled = await checkVisual(a.file, controller.signal);
+		check(cancelled.status === "skipped" && cancelled.skipKind === "cancelled", "cancelled check reports a skip");
+		const tempName = process.platform === "win32" ? "TEMP" : "TMPDIR";
+		const originalTmp = process.env[tempName];
+		try {
+			process.env[tempName] = join(dir, "missing-temp-parent");
+			const failed = await checkVisual(a.file);
+			check(failed.status === "skipped" && failed.skipKind === "failed", "temporary-directory failure cannot reject publishing");
+		} finally {
+			if (originalTmp === undefined) delete process.env[tempName];
+			else process.env[tempName] = originalTmp;
+		}
+	} finally {
+		if (originalBrowser === undefined) delete process.env.PI_VISUAL_BROWSER;
+		else process.env.PI_VISUAL_BROWSER = originalBrowser;
+		if (originalMode === undefined) delete process.env.PI_VISUAL_CHECK;
+		else process.env.PI_VISUAL_CHECK = originalMode;
+	}
+
+	let browserAvailable = false;
+	for (const template of ["system", "comparison", "metrics", "stepper"]) {
+		const body = readFileSync(new URL(`./skills/visual/templates/${template}.html`, import.meta.url), "utf8");
+		const fixture = saveVisual(dir, { title: template, html: body }, now);
+		const result = await checkVisual(fixture.file);
+		if (result.status === "skipped") {
+			console.log(`SKIP browser fixtures: ${result.reason}`);
+			check(result.skipKind === "disabled" || (result.skipKind === "unavailable" && !process.env.PI_VISUAL_BROWSER), "only disabled checks or a missing autodetected browser may skip fixtures");
+			break;
+		}
+		browserAvailable = true;
+		check(result.screenshots.length === 2, `${template}: desktop and phone captures`);
+		check(result.issues.length === 0, `${template}: no detected layout/runtime issues`);
+		if (result.issues.length) console.log(result.issues.join("\n"));
+		for (const file of result.screenshots) rmSync(file);
+		rmdirSync(dirname(result.screenshots[0]));
+	}
+	if (browserAvailable) {
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), 100);
+		try {
+			const cancelled = await checkVisual(a.file, controller.signal);
+			check(cancelled.status === "skipped" && cancelled.skipKind === "cancelled", "active browser check cancels and closes Chrome");
+		} finally {
+			clearTimeout(timer);
+		}
+		const hidden = saveVisual(dir, { title: "Hidden overlays", html: `<figure class="pv-figure"><svg viewBox="0 0 300 120" width="300" height="120" role="img" aria-label="Visible state with hidden overlays"><text x="20" y="50">visible</text><g opacity="0"><text x="20" y="50" style="font-size:8px">hidden overlap</text><text x="290" y="50">hidden overflow</text></g></svg><figcaption>Hidden states do not affect the visible picture.</figcaption></figure>` }, now);
+		const hiddenResult = await checkVisual(hidden.file);
+		check(hiddenResult.status === "checked" && hiddenResult.issues.length === 0, "invisible ancestor overlays do not create layout warnings");
+		for (const file of hiddenResult.screenshots) rmSync(file);
+		if (hiddenResult.screenshots.length) rmdirSync(dirname(hiddenResult.screenshots[0]));
+		const broken = saveVisual(dir, { title: "Broken fixture", html: `<figure class="pv-figure"><svg viewBox="0 0 300 120" width="300" height="120"><g data-pv-node><rect x="0" y="0" width="15" height="20"/><text x="5" y="15" style="font-size:8px">outside node</text></g><text x="290" y="60">outside drawing</text><text x="100" y="90">overlap one</text><text x="100" y="90">overlap two</text></svg></figure><script>throw new Error("fixture failure")</script>` }, now);
+		const result = await checkVisual(broken.file);
+		check(result.status === "checked", "broken fixture was checked, not silently skipped");
+		for (const expected of ["JavaScript:", "below 12px", "outside node", "outside diagram", "labels overlap", "accessible name", "figure needs"]) {
+			check(result.issues.some((issue) => issue.includes(expected)), `browser check detects ${expected}`);
+		}
+		for (const file of result.screenshots) rmSync(file);
+		if (result.screenshots.length) rmdirSync(dirname(result.screenshots[0]));
+	}
 } finally {
 	rmSync(dir, { recursive: true, force: true });
 }

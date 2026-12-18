@@ -19,6 +19,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +27,7 @@ import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { ensureIndex, listPages, saveVisual } from "./core.ts";
 import { serve } from "./server.ts";
+import { checkMessage, checkVisual } from "./check.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DIR = process.env.PI_VISUAL_DIR ?? join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "visuals");
@@ -61,11 +63,11 @@ const renderUi = defineTool({
 	description:
 		"Publish an HTML page (diagram, chart, interactive explainer, comparison) and get back a URL the user can open in a browser or on their phone. " +
 		"Scripts may load only from cdn.jsdelivr.net, cdnjs.cloudflare.com or unpkg.com, and the page cannot fetch from anywhere else, so inline the data. " +
-		"Read the `visual` skill before the first call in a session.",
+		"Read the `visual` skill before the first call in a session. Returns browser-check warnings and screenshots when Chrome is available; inspect them before delivery.",
 	promptSnippet: "render_ui: publish an HTML visual (diagram, chart, interactive explainer) and return its URL",
 	promptGuidelines: [
 		"Use render_ui when structure, a process, a comparison or data is clearer seen than read. Plain questions still get plain text.",
-		"After render_ui, reply with the URL and at most two lines on what the page shows. Do not restate the page in prose.",
+		"After render_ui, inspect returned screenshots and fix detected issues before delivery; if its browser check was skipped, say so. Test meaningful controls separately. Then reply with the URL and at most two lines, not the page contents.",
 	],
 	parameters: Type.Object({
 		title: Type.String({ description: "Short page title, 2-6 words" }),
@@ -73,7 +75,7 @@ const renderUi = defineTool({
 		html: Type.String({ description: "Body markup: elements plus inline <style>/<script>. No <html>, <head> or <body>." }),
 	}),
 
-	async execute(_toolCallId, params) {
+	async execute(_toolCallId, params, signal) {
 		const saved = saveVisual(DIR, { title: params.title, summary: params.summary, html: params.html });
 		let note = "";
 		try {
@@ -82,9 +84,13 @@ const renderUi = defineTool({
 			note = `\nServer not running (${(err as Error).message}); open the file directly: ${saved.file}`;
 		}
 		const url = `${BASE_URL}/${encodeURIComponent(saved.name)}`;
+		const visualCheck = await checkVisual(saved.file, signal);
 		return {
-			content: [{ type: "text", text: `Published "${params.title}": ${url}${note}` }],
-			details: { url, file: saved.file },
+			content: [
+				{ type: "text" as const, text: `Published "${params.title}": ${url}${note}\n${checkMessage(visualCheck)}` },
+				...visualCheck.screenshots.map((file) => ({ type: "image" as const, data: readFileSync(file).toString("base64"), mimeType: "image/png" })),
+			],
+			details: { url, file: saved.file, visualCheck },
 		};
 	},
 });
