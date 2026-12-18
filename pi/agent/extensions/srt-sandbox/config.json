@@ -1,5 +1,5 @@
 {
-	"enabled": false,
+	"enabled": true,
 	"unsandboxedCommands": ["git push", "git fetch", "git pull", "gh"],
 	"network": {
 		"allowedDomains": [
@@ -15,7 +15,8 @@
 			"proxy.golang.org",
 			"sum.golang.org"
 		],
-		"deniedDomains": []
+		"deniedDomains": [],
+		"allowLocalBinding": true
 	},
 	"filesystem": {
 		"denyRead": ["~"],
@@ -26,7 +27,10 @@
 			"~/myprojects",
 			"~/Work",
 			"~/.gitconfig",
+			"~/.gitconfig.local",
 			"~/.config/git",
+			"~/.pi/agent/skills",
+			"~/.agents",
 			"~/.config/mise",
 			"~/.local/bin",
 			"~/.local/share/mise",
