@@ -116,6 +116,8 @@ make setup-pi           # apply Pi config
 
 These targets wrap `bin/pi_setup.sh`, which links the shared config from `pi/agent/` into `~/.pi/agent/` (everything except skills, see [Agent skills](#agent-skills)), backing up conflicting files in `~/.pi/agent.backup-...`. It also runs `npm ci` for extensions with a `package-lock.json` (the bash sandbox, `srt-sandbox`), because `node_modules` is gitignored and Pi blocks the bash tool while the sandbox is enabled but missing its dependencies. On Linux it warns if the sandbox's system tools (`bwrap`, `socat`, `rg`) are missing. Re-run `make setup-pi` after pulling changes that add Pi config items, or change an extension's lockfile. It does not install Pi itself; see [INSTALL.md](INSTALL.md#ai-tools). Sandbox setup, policy and troubleshooting are in [pi/SANDBOX.md](pi/SANDBOX.md#setup-on-a-new-machine).
 
+`pi/agent/APPEND_SYSTEM.md` adds personal defaults to Pi's system prompt. A trusted project's `.pi/APPEND_SYSTEM.md` replaces it rather than adding to it, so in such a project these defaults don't apply. Keep project conventions in `AGENTS.md`, and enforce restrictions in the permission extension or the sandbox, not in the prompt.
+
 ### Pi Box (optional)
 
 [Pi Box](pi/box/README.md) runs Pi and its selected extensions in Docker for
