@@ -3,6 +3,28 @@
 
   "doublePressToConfirm": false,
 
+  "commandEffects": {
+    "git": {
+      "unlessOption": ["--output"],
+      "subcommands": {
+        "log": "read",
+        "show": "read",
+        "diff": "read",
+        "status": "read",
+        "blame": "read",
+        "shortlog": "read",
+        "ls-files": "read",
+        "ls-tree": "read",
+        "cat-file": "read",
+        "rev-parse": "read",
+        "check-ignore": "read",
+        "grep": { "effects": "read", "unlessOption": ["-O", "--open-files-in-pager"] },
+        "remote": { "subcommands": { "show": "read" } }
+      }
+    },
+    "readlink": { "effects": "read" }
+  },
+
   "permission": {
     "*": "ask",
 
