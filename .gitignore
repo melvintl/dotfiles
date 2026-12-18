@@ -40,3 +40,5 @@ __pycache__/
 
 # Installed by workmux (`workmux setup`), not hand-maintained
 pi/agent/extensions/workmux-status.ts
+
+**/.claude/settings.local.json
