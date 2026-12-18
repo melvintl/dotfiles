@@ -274,3 +274,6 @@ Config lives in `~/myprojects/dotfiles/pi/agent/` and is symlinked into
   the "Goal mode" section of `APPEND_SYSTEM.md` went with them. Step 1's
   pi-goal is therefore undone; pi-lsp stays. Pi Box still bundles
   `pi-context-view` (separate image, `pi/box/package.json`).
+- 2026-12-18: re-added `pi-context-view` (0.10.0, same as Pi Box) on the
+  owner's request; `/context` is wanted on the host after all. pi-goal and
+  pi-plan-mode stay removed.
