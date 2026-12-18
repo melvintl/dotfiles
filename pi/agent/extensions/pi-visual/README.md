@@ -10,10 +10,11 @@ page's description metadata. Pages without summaries remain supported.
 |---|---|
 | `core.ts` | Validates the body, wraps it in the One Dark page shell with a CSP and shared components, saves it, rebuilds `index.html`. No pi imports |
 | `components.ts` | Opt-in diagram, comparison, metric, caption and control styles using the existing tokens |
-| `check.ts` | Dependency-free Chrome CDP check: runtime errors, SVG labels, overflow and first-screen captures |
+| `graph.js` | `pv.graph(target, spec)`, inlined into every page: lays out node-link diagrams from data with ELK (loaded from jsDelivr on first use) and draws them with the shared classes |
+| `check.ts` | Dependency-free Chrome CDP check: runtime errors, layout, drawing defects, whether the page is visual at all, and first-screen plus figures-only captures |
 | `server.ts` | Static `.html`-only server on `127.0.0.1`. A second pi session reuses the running server. No pi imports |
 | `index.ts` | pi wrapper: the `render_ui` tool, the `/visuals` command, and the skill path |
-| `skills/visual/SKILL.md` | Visual-first workflow; matching design/library references and four reusable body templates |
+| `skills/visual/SKILL.md` | Visual-first workflow; matching design/library/graph references and five reusable body templates |
 | `smoke.ts` | Core/server checks plus clean and intentionally broken browser fixtures: `node pi/agent/extensions/pi-visual/smoke.ts` |
 
 Pages go to `~/.pi/agent/visuals/`; `http://localhost:4178/` lists them newest
@@ -45,17 +46,31 @@ defines coverage and ordinary-prompt regression checks; rendering tests do not m
 explanatory completeness.
 
 After saving, `render_ui` starts headless Chrome with a fresh temporary profile and
-uses its debugging pipe (no network debugging port or browser package). It checks
-at 1280×900 and 390×900 with reduced motion, returning layout/runtime warnings and
-two first-viewport images. Screenshots live in a temporary directory, not in the
-public HTML index. It never uses the user's browser profile.
+uses its debugging pipe (no network debugging port or browser package). It checks the
+page at 1280px (the reading width) with reduced motion and reports, as issues to fix:
+
+- layout: page overflow, small, overlapping or out-of-bounds SVG text, text outside
+  its `data-pv-node` box, missing SVG names and captions, clipped Mermaid labels;
+- drawing: text sitting on a line or box border, and lines passing through a box they
+  do not connect to (they read as relationships that do not exist);
+- content: figures that hold only text in boxes, pages with no drawing, sections with
+  more than 150 words of prose outside pictures, prose-heavy pages, Mermaid parse
+  errors, blank canvases, empty diagrams and large empty areas a failed script leaves;
+- runtime and console errors.
+
+It also loads the page at 390px; findings there come back as lower-priority notes.
+It returns two kinds of image: the first screen at 1280px, and the whole page with
+every paragraph, list and card outside the figures hidden ("figures only", up to four
+1400px slices). That is the skill's figures-only check as a picture: if those images
+do not answer the question, the page is not yet a visual explanation. Screenshots
+live in a temporary directory, not in the public HTML index. It never uses the
+user's browser profile.
 
 The agent must inspect the images, fix issues and republish, then test meaningful
-controls and below-fold figures separately. These are heuristic checks, not proof
-of correctness or a complete accessibility audit. They detect page overflow, small,
-overlapping or out-of-bounds SVG text, node text overflow in `data-pv-node` groups,
-missing SVG names and captions, unresolved Mermaid, and runtime/console errors.
-They do not inspect every animation state, canvas content, or arbitrary CSS clipping.
+controls separately. These are heuristic checks, not proof of correctness or a
+complete accessibility audit. They do not inspect every animation state, text drawn
+into a canvas, or arbitrary CSS clipping, and an HTML/CSS picture counts as a drawing
+only when it has eight or more painted marks of three words or fewer.
 
 Without Chrome/Chromium, after cancellation, or after a bounded timeout, publishing
 still returns the URL with an explicit **Visual check skipped** reason. A saved

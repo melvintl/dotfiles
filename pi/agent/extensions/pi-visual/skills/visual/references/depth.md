@@ -135,13 +135,21 @@ Label illustrative data; never invent measured results or financial assumptions 
 | “Explain this repo.” | A real operation connects implementation owners, state and an important branch, with source evidence; a generic architecture poster is insufficient. |
 | “Briefly explain DNS.” | A compact, accurate explanation respects “briefly”; it does not expand into a multi-chapter page merely to demonstrate visual variety. |
 
-Evaluate the complete outputs, not only first-screen captures:
+Generate outputs with both the preceding and revised skill snapshots. Review rendered pages
+at the intended desktop width, including below the fold. When possible, review without
+knowing which snapshot produced which page. Before reading surrounding prose, record what
+you can infer from the figures, labels, captions and legends: which result follows, what
+visibly explains it, and which central claim you couldn't infer. Then read the full pages
+to judge correctness, evidence and scope:
 
 - **Correctness and evidence:** facts, implied edges and guarantees remain supported.
 - **Causal or comparative clarity:** the reader can explain how a result follows, or what
   distinguishes alternatives, without reconstructing missing relationships from guesswork.
-- **Visual usefulness:** apply the remove-the-prose check in `design.md`; pictures carry
-  central relationships rather than leaving them only in paragraphs or labelled boxes.
+- **Visual usefulness:** use the figures-only check in `design.md` and cite the decisive
+  visual element, not just the caption's conclusion. Mark the gate failed if a central
+  relationship becomes clear only after reading surrounding prose, even if that prose is
+  accurate and the page looks polished. For intentionally plain answers, judge whether
+  plain text fits the request instead of requiring a figure.
 - **Scope and effort:** preserve necessary depth while respecting brief/narrow requests.
   Identify repeated claims across prose, code, terminology and recipes; a shorter page
   improves only if the important mechanisms, caveats and evidence remain available.

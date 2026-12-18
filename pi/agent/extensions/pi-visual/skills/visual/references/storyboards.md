@@ -30,6 +30,44 @@ when it would only repeat the prose. Never fabricate a screenshot, JSON schema, 
 metric or code citation to make a proposed form possible. If an illustrative specimen is
 needed, label it and distinguish it from an observed artifact.
 
+## Failure example: a process narrated in cards
+
+An ordinary prompt asks, “What does this dotfiles repository do?” One central reader
+question is: “What happens to my existing Neovim config when I run setup?” Both sketches
+below start from the same facts. The first looks organised but leaves the reasoning in prose:
+
+```text
+┌─────────────────────┐  ┌─────────────────────┐  ┌─────────────────────┐
+│ 01  Inspect         │  │ 02  Back up         │  │ 03  Link            │
+│ Paragraph explains  │  │ Paragraph explains  │  │ Paragraph explains  │
+│ what setup checks.  │  │ which paths move.   │  │ when links are made.│
+└─────────────────────┘  └─────────────────────┘  └─────────────────────┘
+```
+
+Without the paragraphs, every path seems to go through backup, and there's no way to
+tell which file stays or moves. Colouring the panels or adding arrows between the three
+headings wouldn't fix that. Show the destination's starting state, the selected branch,
+and what each action does:
+
+```text
+      make setup checks ~/.config/nvim
+          ├─ Already links to checkout/nvim ──► keep the existing link
+          ├─ Missing ─────────────────────────► create the link
+          └─ Other file, directory or link ───► move it to timestamped backup
+                                                          │
+                                                          ▼
+                                                   create the link
+
+      Result: ~/.config/nvim ── points to ──► checkout/nvim
+```
+
+The second sketch lets the reader predict what happens to a pre-existing directory
+and why a second run leaves the link alone. The final edge shows why the checkout—not the
+backup—is what Neovim reads. Prose can cite `link_file` and `backup_path` in
+`bin/quick_setup.sh` and explain exceptions rather than restating the tree. An accessible
+SVG or structured HTML tree could both work: the visible branch and destination are what
+matter, not the format.
+
 ## Choosing the concept, not just the renderer
 
 - **Architecture:** placement means component grouping; edges mean communication.

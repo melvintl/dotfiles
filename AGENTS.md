@@ -47,6 +47,9 @@ userland is BSD:
 - Why extensions were added, changed or removed is logged in
   [pi/agent/AUTONOMY-PLAN.md](pi/agent/AUTONOMY-PLAN.md). Add an entry when
   you change the extension set or the permission policy.
+- `pi/agent/APPEND_SYSTEM.md` restates parts of the permission and sandbox
+  policy (what prompts, what is blocked, protected paths). Update it in the
+  same change when you change that policy.
 - Pi Box (`bin/pi-box.sh`, `pi/box/`) is a separate Docker image with its own
   pinned packages; changing `pi/agent/settings.json` does not change it.
 

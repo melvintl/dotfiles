@@ -32,20 +32,23 @@ inside labelled regions. Never shrink their labels to fit.
    and directory listing. Decide what the reader must be able to reason about; map the
    important mechanisms to their evidence before drawing. For each figure ask: “After
    seeing this, the reader understands ___.” Do not diagram headings in place of mechanisms.
-2. **Choose the form per section**, not once for the document. Read `references/design.md`.
-   For a multi-section page, first sketch a private visual outline: each section's claim,
-   information shape, and representation. Read `references/storyboards.md` for examples.
-   Then read only the matching templates or library references. Templates are examples,
-   not a menu that every topic must fit. Keep one overall subject and visual identity;
-   answer its necessary subquestions rather than narrowing the subject to one superficial claim.
+2. **Storyboard before writing body prose.** For each relationship central to the answer,
+   record privately: the reader question → the concrete example and evidence → what in the
+   picture shows the answer (a labelled edge, branch, alignment, before/after change, etc.).
+   A compact page may need only one sketch. Read `references/design.md` and
+   `references/storyboards.md`; choose the form that reveals the relationship, not a template
+   for its own sake. If the sketch needs paragraphs to explain what moves or changes, redraw it.
 3. **Build the picture first.** Put each main visual in `<figure class="pv-figure">` with a
    `<figcaption>` stating its claim. Give SVGs an accessible name and readable labels.
-4. **Publish with render_ui.** All data is inline. The tool adds the shared components,
-   runs a best-effort browser check, and returns warnings and first-screen screenshots.
-5. **Inspect, fix, repeat.** Read the screenshots, not just the success line. Fix detected
-   issues in the body source and republish. Inspect below-fold content and test meaningful
-   controls with available browser tools. Only hand over the final URL. Earlier pages stay
-   in the index; publishing does not update them.
+   Before calling `render_ui`, apply the figures-only check below to the proposed figures.
+4. **Render with render_ui.** All data is inline. The tool adds the shared components,
+   runs a best-effort browser check, and returns warnings, the first screen, and the whole
+   page with its prose hidden ("figures only"). A returned URL is a draft until it passes review.
+5. **Inspect, fix, repeat.** Apply the figures-only check to the returned figures-only
+   images, which cover below-fold figures; a red "Text-only figure hidden" marker is a
+   figure that draws nothing. Fix layout issues and redraw any figure that fails the check, then
+   republish. Test meaningful controls separately. Hand over only the final URL. Earlier pages
+   stay in the index; publishing does not update them.
 6. **Be honest.** A skipped check is not browser verification. State a skipped check or
    remaining limitation in the handoff. Automated checks do not establish factual accuracy,
    full accessibility, or correct behaviour in every interaction state.
@@ -58,26 +61,29 @@ can still produce the same monotonous boxes. Do not add libraries or chart types
 
 | What must become clear? | Form | Starting point |
 |---|---|---|
-| Components and their connections | Layered diagram with explicit edges | `templates/system.html` |
+| Components and their connections | Layered diagram with explicit edges | `pv.graph` (`templates/graph.html`) |
 | What an option adds or removes | Same-scale before/after or small multiples | `templates/comparison.html` |
 | Measurements or category differences | Bars, lines, small charts beside key values | `templates/metrics.html` |
 | Ordered work | Flow or a step-through of one picture | `templates/stepper.html` |
 | Who calls whom, and when | Sequence diagram or swimlanes | Inline SVG or Mermaid sequence |
-| Which branch is taken, and why | Decision tree with labelled exits | Inline SVG or Mermaid flowchart |
-| Valid states and transitions | State diagram; optional event replay | Inline SVG or Mermaid state diagram |
+| Which branch is taken, and why | Decision tree with labelled exits | `pv.graph`, `direction: "down"` |
+| Valid states and transitions | State diagram; optional event replay | `pv.graph` with `shape: "pill"` |
 | Revisions, time windows or milestones | Timeline with version/event markers | HTML/CSS or inline SVG |
 | Options against many criteria | Real HTML table, with words as well as status colour | Shared `.pv-table` |
 | File ownership, nesting or destinations | Directory tree or source-to-destination map | Semantic HTML lists or inline SVG |
-| A hierarchy | Node-link tree | Inline SVG or Mermaid flowchart |
+| A hierarchy, family or lineage | Node-link tree, generations as rows | `pv.graph` with `rank` |
 | How an artifact carries information | Annotated specimen: UI, code, record or message | HTML or inline SVG with callouts |
-| What may cross a boundary | Trust zones and permitted crossings, or a permission matrix | Inline SVG, Mermaid subgraphs or HTML |
-| Exploring a network's cross-links | Force graph with selection and details | `references/networks.md` |
+| What may cross a boundary | Trust zones and permitted crossings, or a permission matrix | `pv.graph` with `groups`, or HTML |
+| Exploring a network's cross-links | Layered map with selection; force graph for peer networks | `pv.graph` with `explore`, or `references/networks.md` |
 | A mechanism understood by adjusting input | Sliders feeding one model and its drawing | Plain JS + SVG/canvas |
 | Algorithm behaviour | Step-through with visible state changes | Plain JS + SVG |
 | Spatial relationships where depth matters | Orbitable scene with a reset and text fallback | Three.js |
 
-Prefer the lightest useful rendering technology, not the lightest explanation. Use the SVG templates for bounded diagrams
-that need precise annotations. Mermaid is fine for automatically laid-out hierarchies,
+Prefer the lightest useful rendering technology, not the lightest explanation. For any
+node-link picture, start with `pv.graph` (`references/graph.md`): you supply nodes, edges and
+zones and it does the layout, so drawing a relationship costs no more than writing it.
+Use the SVG templates for bounded diagrams where position carries meaning (scales,
+timelines, annotated specimens). Mermaid is fine for automatically laid-out hierarchies,
 flows or sequences; use the tested configuration in `references/libraries.md`. A force
 graph is not a substitute for an organised architecture diagram. A chart is not needed
 when a small HTML table explains the comparison better.
@@ -147,6 +153,7 @@ CSS or add another page-wide max-width wrapper. Keep page-specific CSS scoped.
 - Two equal columns: `.pv-columns`; visual plus 320px details: `.split`.
 - Metrics: `.pv-kpis`, `.pv-kpi`, `.pv-bar-row`; flags: `.pv-chip.ok|warn|risk`.
 - Controls: `.pv-controls`; sources and operational caveats: `.pv-sources`.
+- Node-link diagrams from data: `pv.graph(target, spec)`, see `references/graph.md`.
 
 Use the existing tokens: `--bg`, `--panel`, `--fg`, `--strong`, `--soft`, `--line`,
 `--muted`, `--blue`, `--green`, `--yellow`, `--red`, `--purple`, `--cyan`, `--orange`.
@@ -177,18 +184,25 @@ not readable text; `--line` is for subtle borders, not essential connectors.
 
 ## Before delivery
 
+**Required figures-only check.** Ignore surrounding prose, keeping labels, legends,
+figure captions and annotated examples. For each central relationship in the storyboard,
+answer the reader question and point to the visible evidence for the answer. A caption can
+state the takeaway; a caption that supplies the entire missing mechanism is not a pass.
+If the answer depends on prose cards, numbered narration, or a box-and-arrow diagram that
+only labels participants, redraw the figure before handing over the page. HTML, SVG and
+other formats all qualify when their visual structure shows the relationship. Passing
+browser checks or adding more figures does not satisfy this gate.
+
 - Does the first screen orient the reader, with the important mechanisms explained after it?
 - For a broad request, can the reader trace a concrete end-to-end path, locate its owners
   and state, and explain an important branch or failure? A four-box overview plus setup
   commands does not pass this check. Use the coverage checks in `references/depth.md`.
-- Temporarily ignore the paragraphs: can the pictures and their labels still convey the
-  main operation, important decision and consequence, or the comparison the question asks
-  for? Use this to find missing visual reasoning, not to demand text-free explanations.
 - Did you audit text-heavy stretches and repeated explanations across the full page,
   not only the first viewport? Can you name the distinct understanding each section adds?
   See `references/design.md` for visualise/shorten/keep and comparison checks.
 - Are labels complete, paths visible, and the one important element obvious?
 - Did you inspect returned screenshots and resolve check warnings, or disclose a skip?
+  Do the figures-only images alone answer the question, with no text-only markers?
 - Did you inspect lower figures and exercise the controls that carry the explanation?
 - Does the full-page sequence fit each section's information shape, rather than repeating
   one template? Is repetition justified by comparison or continuity?
@@ -199,7 +213,7 @@ handoff, not the HTML explanation. Do not repeat the page in prose. Answer a fol
 
 ## Regression prompts
 
-When changing this skill or its shared components, reuse the four bundled templates as
+When changing this skill or its shared components, reuse the five bundled templates as
 rendering fixtures and try the same questions before/after: explain a cache miss, compare
 a direct call with a queue, show measured before/after results, and step through a state
 change. Also use the multi-section repository walkthrough in `references/storyboards.md`
