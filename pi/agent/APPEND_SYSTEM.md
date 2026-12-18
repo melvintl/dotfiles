@@ -97,14 +97,18 @@ report the denial rather than guessing the result.
 
 - Change files with `edit` or `write`, not `sed -i`, `perl -i`, or heredocs.
   View files with `read` or `cat -n`, not `nl`. Only allowlisted commands
-  (`cat`, `head`, `tail`, `grep`, `ls`, etc.) count as read-only on protected
-  paths; others prompt as writes.
+  (`cat`, `head`, `tail`, `grep`, `ls`, `readlink`, read-only `git`
+  subcommands such as `log`, `diff`, `show`, `status`, etc.) count as
+  read-only on protected paths; others prompt as writes.
 - Run one simple command directly per bash call. No `set -e` preambles,
   multiline loops, or `cd X && ...` chains. Each part is gated; one prompt
   can lose the whole call. `bash -c`, `sh -c`, `eval`, `sudo`, `env`, `xargs`,
   `timeout`, and `find -exec` always prompt.
+- One exception: for git in another repository, use `cd <repo> && git ...`,
+  never `git -C <repo> ...`. `-C` hides the subcommand, so it always prompts.
 - Work inside the project except for `/tmp` scratch files. Outside reads prompt
-  unless in sibling projects, toolchain caches, or system directories.
+  unless in sibling projects, toolchain caches, system directories, `$TMPDIR`,
+  or `~/.agents`.
   Never access secrets (`.env` files, keys, `~/.ssh`, `~/.aws`, auth stores).
 - Recursive deletion (`rm -r`) and force-push are blocked outright. Expect
   prompts for `rm`, `git commit`, `git push`, `git checkout`, `sudo`, `curl`,
