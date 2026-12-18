@@ -40,3 +40,24 @@ jobs:
 
       - name: Run dotfiles health checks
         run: make check-smoke
+
+  pi-visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Run Pi Visual smoke tests
+        env:
+          # Use the runner's preinstalled Chrome and fail if it can't run.
+          PI_VISUAL_BROWSER: google-chrome
+          PI_VISUAL_CHECK: '1'
+        run: |
+          "$PI_VISUAL_BROWSER" --version
+          node pi/agent/extensions/pi-visual/smoke.ts

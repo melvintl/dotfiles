@@ -172,6 +172,8 @@ legacy fzf fallback, existing config diagnostics, and unchanged HOME contents/mt
 
 The same check runs in GitHub Actions, where it also runs ShellCheck, starts Neovim headless against `nvim/`, and runs `stylua --check`. Locally those need `shellcheck`, `nvim`, `stylua` and `RUN_NVIM_SMOKE=1`; the check only warns when an optional tool is missing.
 
+A separate CI job runs the [Pi Visual smoke suite](pi/agent/extensions/pi-visual/README.md#visual-quality-loop) with Node.js 24 and explicitly configured Chrome, so unavailable browser checks fail rather than skip. The suite is not part of local `make check`.
+
 Format the Neovim config with `make fmt` (settings in `.stylua.toml`).
 
 When changing Neovim config, opt into the heavier startup test — everything `make check` does, plus booting Neovim headless against the repo config with plugins restored from `lazy-lock.json` (slow, needs network):
