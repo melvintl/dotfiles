@@ -145,7 +145,7 @@ try {
 	}
 
 	let browserAvailable = false;
-	for (const template of ["system", "comparison", "metrics", "stepper"]) {
+	for (const template of ["system", "graph", "comparison", "metrics", "stepper"]) {
 		const body = readFileSync(new URL(`./skills/visual/templates/${template}.html`, import.meta.url), "utf8");
 		const fixture = saveVisual(dir, { title: template, html: body }, now);
 		const result = await checkVisual(fixture.file);
@@ -155,7 +155,7 @@ try {
 			break;
 		}
 		browserAvailable = true;
-		check(result.screenshots.length === 2, `${template}: desktop and phone captures`);
+		check(result.screenshots.length >= 2 && result.screenshots.some((file) => file.includes("figures-only")), `${template}: first-screen and figures-only captures`);
 		check(result.issues.length === 0, `${template}: no detected layout/runtime issues`);
 		if (result.issues.length) console.log(result.issues.join("\n"));
 		for (const file of result.screenshots) rmSync(file);
@@ -183,6 +183,48 @@ try {
 		}
 		for (const file of result.screenshots) rmSync(file);
 		if (result.screenshots.length) rmdirSync(dirname(result.screenshots[0]));
+
+		// Content and drawing checks: each fixture must raise its issue, and the clean graph must raise none.
+		const run = async (title: string, html: string) => {
+			const checked = await checkVisual(saveVisual(dir, { title, html }, now).file);
+			for (const file of checked.screenshots) rmSync(file);
+			if (checked.screenshots.length) rmdirSync(dirname(checked.screenshots[0]));
+			return checked;
+		};
+		const prose = Array.from({ length: 4 }, (_, i) => `<p>Paragraph ${i} explains in words what a picture should have shown: the request goes to the server, the server reads the session, then it renders the page and sends it back with headers that tell the browser how to cache it, all described here at length instead of drawn.</p>`).join("");
+		const cases: [string, string, string][] = [
+			["Text cards", `<h2>How it flows</h2><figure class="pv-figure"><div><strong>Browser</strong><p>Sends the request to the server with its cookie.</p></div><div><strong>Server</strong><p>Reads the session and renders the account page.</p></div><figcaption>The server renders the page.</figcaption></figure>`, "figure has no drawing"],
+			["No drawing", `<h2>Only words</h2>${prose}`, "page has no drawing"],
+			["Prose heavy", `<h2>Only words</h2>${prose}<figure class="pv-figure"><svg viewBox="0 0 300 100" width="300" height="100" role="img" aria-label="Box"><rect x="10" y="10" width="120" height="60" fill="#30343c" stroke="#9aa2af"/><text x="20" y="45">Server</text></svg><figcaption>One box.</figcaption></figure>`, "words of prose"],
+			["Text on line", `<figure class="pv-figure"><svg viewBox="0 0 400 120" width="400" height="120" role="img" aria-label="A line through a label"><path d="M10 60H390" stroke="#9aa2af" stroke-width="2" fill="none"/><text x="150" y="66" style="font-size:16px">crossed label</text></svg><figcaption>The line runs through the label.</figcaption></figure>`, "text sits on"],
+			["Line through node", `<figure class="pv-figure"><svg viewBox="0 0 500 140" width="500" height="140" role="img" aria-label="An edge from A to C passing through B"><path d="M60 70H440" stroke="#9aa2af" stroke-width="2" fill="none"/><g data-pv-node><rect x="10" y="45" width="50" height="50" fill="#30343c" stroke="#9aa2af"/><text x="22" y="75">A</text></g><g data-pv-node><rect x="200" y="40" width="100" height="60" fill="#30343c" stroke="#9aa2af"/><text x="230" y="30">B</text></g><g data-pv-node><rect x="440" y="45" width="50" height="50" fill="#30343c" stroke="#9aa2af"/><text x="455" y="75">C</text></g></svg><figcaption>A connects to C.</figcaption></figure>`, "passes through a box"],
+			["Blank canvas", `<figure class="pv-figure"><canvas width="400" height="200" aria-label="Chart"></canvas><figcaption>The chart script never ran.</figcaption></figure>`, "canvas is blank"],
+			["Empty area", `<h2>Report</h2><p>The walkthrough appears below.</p><div id="main" style="height:240px"></div>`, "area is empty"],
+			["Bad graph", `<figure class="pv-figure" id="g"><figcaption>Broken spec.</figcaption></figure><script>pv.graph("#g", { label: "x", nodes: [{ id: "a" }], edges: [{ from: "a", to: "missing" }] });</script>`, "unknown node"],
+		];
+		for (const [title, html, expected] of cases) {
+			const checked = await run(title, html);
+			check(checked.issues.some((issue) => issue.includes(expected)), `browser check detects ${expected}`);
+		}
+		const graph = await run("Clean graph", `<figure class="pv-figure" id="g"><figcaption>A pin reaches the agent through the Inbox.</figcaption></figure>
+<script>pv.graph("#g", {
+	label: "The overlay posts a pin to the Inbox, which stores it and notifies the agent.",
+	groups: [{ id: "laptop", label: "Laptop" }, { id: "box", label: "Dev box" }],
+	nodes: [
+		{ id: "overlay", label: "Overlay", note: "in the app page", group: "laptop" },
+		{ id: "inbox", label: "Screenshot Inbox", group: "box", key: true },
+		{ id: "files", label: "feedback/F3/", shape: "store", group: "box" },
+		{ id: "agent", label: "Agent", group: "box" }
+	],
+	edges: [
+		{ from: "overlay", to: "inbox", label: "POST pin", key: true },
+		{ from: "inbox", to: "files", label: "writes" },
+		{ from: "inbox", to: "agent", label: "notifies", async: true },
+		{ from: "agent", to: "files", label: "replies" }
+	]
+});</script>`);
+		check(graph.status === "checked" && graph.issues.length === 0, "pv.graph draws a clean diagram");
+		if (graph.issues.length) console.log(graph.issues.join("\n"));
 	}
 } finally {
 	rmSync(dir, { recursive: true, force: true });

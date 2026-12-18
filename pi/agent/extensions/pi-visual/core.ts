@@ -18,6 +18,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { join, resolve, sep } from "node:path";
 import { COMPONENT_CSS } from "./components.ts";
 
+/** pv.graph, inlined into every page so a page can call it without loading anything first. */
+const GRAPH_JS = readFileSync(new URL("./graph.js", import.meta.url), "utf8");
+if (/<\/script/i.test(GRAPH_JS)) throw new Error("graph.js must not contain a closing script tag");
+
 const MAX_BODY_BYTES = 1_000_000;
 const MAX_SUMMARY_LENGTH = 240;
 const INDEX_FILE = "index.html";
@@ -127,6 +131,7 @@ function pageShell(visual: Visual, now: Date): string {
 <meta http-equiv="Content-Security-Policy" content="${CSP}">
 <title>${title}</title>
 ${summary ? `<meta name="description" content="${escapeHtml(summary)}">\n` : ""}<style>${BASE_CSS}\n${COMPONENT_CSS}</style>
+<script>${GRAPH_JS}</script>
 </head>
 <body>
 <header class="pv"><h1>${title}</h1><span><time datetime="${now.toISOString()}">${date} ${hh}:${mm}</time> · <a href="index.html">all</a></span></header>

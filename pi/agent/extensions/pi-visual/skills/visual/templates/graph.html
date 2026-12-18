@@ -1,0 +1,25 @@
+<p class="pv-lead"><strong>A pin is saved before any agent hears about it.</strong> If delivery fails, the feedback is still on disk.</p>
+<figure class="pv-figure" id="pin-path">
+  <figcaption>The browser posts the pin over SSH; the Inbox writes it to disk, then tries workmux. Dashed = optional delivery. Illustrative simplified path.</figcaption>
+</figure>
+<script>
+pv.graph("#pin-path", {
+  label: "The laptop browser posts a pin over SSH to the Inbox on the dev box, which writes it to disk and then notifies the agent through workmux.",
+  groups: [{ id: "laptop", label: "Laptop" }, { id: "box", label: "Remote dev box" }],
+  nodes: [
+    { id: "page", label: "App page in browser", note: "overlay draws pins", group: "laptop" },
+    { id: "vite", label: "Vite dev server", note: "injects the overlay", group: "box" },
+    { id: "inbox", label: "Screenshot Inbox", note: "HTTP server + CLI", group: "box", key: true },
+    { id: "files", label: "feedback/F3/", note: "batch.json, status.json", group: "box", shape: "store" },
+    { id: "agent", label: "Pi or Claude Code", note: "in the app's worktree", group: "box" }
+  ],
+  edges: [
+    { from: "vite", to: "page", label: "serves page + overlay" },
+    { from: "page", to: "inbox", label: "POST pin over SSH", key: true },
+    { from: "inbox", to: "files", label: "writes batch first" },
+    { from: "inbox", to: "agent", label: "workmux send", async: true },
+    { from: "agent", to: "files", label: "CLI writes reply" },
+    { from: "page", to: "inbox", label: "polls status" }
+  ]
+});
+</script>

@@ -42,10 +42,11 @@ inside labelled regions. Never shrink their labels to fit.
    `<figcaption>` stating its claim. Give SVGs an accessible name and readable labels.
    Before calling `render_ui`, apply the figures-only check below to the proposed figures.
 4. **Render with render_ui.** All data is inline. The tool adds the shared components,
-   runs a best-effort browser check, and returns warnings and first-screen screenshots.
-   A returned URL is a draft until it passes review.
-5. **Inspect, fix, repeat.** Apply the figures-only check to the rendered page, including
-   below-fold figures. Fix layout issues and redraw any figure that fails the check, then
+   runs a best-effort browser check, and returns warnings, the first screen, and the whole
+   page with its prose hidden ("figures only"). A returned URL is a draft until it passes review.
+5. **Inspect, fix, repeat.** Apply the figures-only check to the returned figures-only
+   images, which cover below-fold figures; a red "Text-only figure hidden" marker is a
+   figure that draws nothing. Fix layout issues and redraw any figure that fails the check, then
    republish. Test meaningful controls separately. Hand over only the final URL. Earlier pages
    stay in the index; publishing does not update them.
 6. **Be honest.** A skipped check is not browser verification. State a skipped check or
@@ -60,26 +61,29 @@ can still produce the same monotonous boxes. Do not add libraries or chart types
 
 | What must become clear? | Form | Starting point |
 |---|---|---|
-| Components and their connections | Layered diagram with explicit edges | `templates/system.html` |
+| Components and their connections | Layered diagram with explicit edges | `pv.graph` (`templates/graph.html`) |
 | What an option adds or removes | Same-scale before/after or small multiples | `templates/comparison.html` |
 | Measurements or category differences | Bars, lines, small charts beside key values | `templates/metrics.html` |
 | Ordered work | Flow or a step-through of one picture | `templates/stepper.html` |
 | Who calls whom, and when | Sequence diagram or swimlanes | Inline SVG or Mermaid sequence |
-| Which branch is taken, and why | Decision tree with labelled exits | Inline SVG or Mermaid flowchart |
-| Valid states and transitions | State diagram; optional event replay | Inline SVG or Mermaid state diagram |
+| Which branch is taken, and why | Decision tree with labelled exits | `pv.graph`, `direction: "down"` |
+| Valid states and transitions | State diagram; optional event replay | `pv.graph` with `shape: "pill"` |
 | Revisions, time windows or milestones | Timeline with version/event markers | HTML/CSS or inline SVG |
 | Options against many criteria | Real HTML table, with words as well as status colour | Shared `.pv-table` |
 | File ownership, nesting or destinations | Directory tree or source-to-destination map | Semantic HTML lists or inline SVG |
-| A hierarchy | Node-link tree | Inline SVG or Mermaid flowchart |
+| A hierarchy, family or lineage | Node-link tree, generations as rows | `pv.graph` with `rank` |
 | How an artifact carries information | Annotated specimen: UI, code, record or message | HTML or inline SVG with callouts |
-| What may cross a boundary | Trust zones and permitted crossings, or a permission matrix | Inline SVG, Mermaid subgraphs or HTML |
-| Exploring a network's cross-links | Force graph with selection and details | `references/networks.md` |
+| What may cross a boundary | Trust zones and permitted crossings, or a permission matrix | `pv.graph` with `groups`, or HTML |
+| Exploring a network's cross-links | Layered map with selection; force graph for peer networks | `pv.graph` with `explore`, or `references/networks.md` |
 | A mechanism understood by adjusting input | Sliders feeding one model and its drawing | Plain JS + SVG/canvas |
 | Algorithm behaviour | Step-through with visible state changes | Plain JS + SVG |
 | Spatial relationships where depth matters | Orbitable scene with a reset and text fallback | Three.js |
 
-Prefer the lightest useful rendering technology, not the lightest explanation. Use the SVG templates for bounded diagrams
-that need precise annotations. Mermaid is fine for automatically laid-out hierarchies,
+Prefer the lightest useful rendering technology, not the lightest explanation. For any
+node-link picture, start with `pv.graph` (`references/graph.md`): you supply nodes, edges and
+zones and it does the layout, so drawing a relationship costs no more than writing it.
+Use the SVG templates for bounded diagrams where position carries meaning (scales,
+timelines, annotated specimens). Mermaid is fine for automatically laid-out hierarchies,
 flows or sequences; use the tested configuration in `references/libraries.md`. A force
 graph is not a substitute for an organised architecture diagram. A chart is not needed
 when a small HTML table explains the comparison better.
@@ -149,6 +153,7 @@ CSS or add another page-wide max-width wrapper. Keep page-specific CSS scoped.
 - Two equal columns: `.pv-columns`; visual plus 320px details: `.split`.
 - Metrics: `.pv-kpis`, `.pv-kpi`, `.pv-bar-row`; flags: `.pv-chip.ok|warn|risk`.
 - Controls: `.pv-controls`; sources and operational caveats: `.pv-sources`.
+- Node-link diagrams from data: `pv.graph(target, spec)`, see `references/graph.md`.
 
 Use the existing tokens: `--bg`, `--panel`, `--fg`, `--strong`, `--soft`, `--line`,
 `--muted`, `--blue`, `--green`, `--yellow`, `--red`, `--purple`, `--cyan`, `--orange`.
@@ -197,6 +202,7 @@ browser checks or adding more figures does not satisfy this gate.
   See `references/design.md` for visualise/shorten/keep and comparison checks.
 - Are labels complete, paths visible, and the one important element obvious?
 - Did you inspect returned screenshots and resolve check warnings, or disclose a skip?
+  Do the figures-only images alone answer the question, with no text-only markers?
 - Did you inspect lower figures and exercise the controls that carry the explanation?
 - Does the full-page sequence fit each section's information shape, rather than repeating
   one template? Is repetition justified by comparison or continuity?
@@ -207,7 +213,7 @@ handoff, not the HTML explanation. Do not repeat the page in prose. Answer a fol
 
 ## Regression prompts
 
-When changing this skill or its shared components, reuse the four bundled templates as
+When changing this skill or its shared components, reuse the five bundled templates as
 rendering fixtures and try the same questions before/after: explain a cache miss, compare
 a direct call with a queue, show measured before/after results, and step through a state
 change. Also use the multi-section repository walkthrough in `references/storyboards.md`

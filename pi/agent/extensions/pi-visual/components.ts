@@ -23,6 +23,17 @@ export const COMPONENT_CSS = `
 .pv-label { fill: var(--strong); font: 16px var(--sans); }
 .pv-note { fill: var(--soft); font: 14px var(--sans); }
 .pv-edge-label { fill: var(--soft); font: 14px var(--sans); paint-order: stroke; stroke: var(--bg); stroke-width: 5; stroke-linejoin: round; }
+.pv-group-label { fill: var(--soft); font: 700 13px var(--sans); letter-spacing: .08em; text-transform: uppercase; paint-order: stroke; stroke: var(--bg); stroke-width: 6; stroke-linejoin: round; }
+.pv-dot { fill: var(--soft); }
+.pv-node-detail { fill: none; stroke: var(--soft); stroke-width: 1.5; }
+.pv-graph { display: block; height: auto; }
+.pv-graph .is-dim { opacity: .2; }
+.pv-graph .is-selectable { cursor: pointer; }
+.pv-graph .is-selectable:focus-visible { outline: none; }
+.pv-graph .is-selectable:focus-visible rect.pv-node, .pv-graph [aria-pressed="true"] rect.pv-node { stroke: var(--pv-accent); stroke-width: 2.5; }
+.pv-legend { display: flex; flex-wrap: wrap; gap: 6px 20px; list-style: none; padding: 0; margin: 8px 0 0; color: var(--soft); font-size: .9rem; }
+.pv-legend svg { vertical-align: middle; }
+.pv-graph-error { color: var(--red); }
 pre.mermaid { background: transparent; padding: 0; margin: 0; border-radius: 0; overflow: visible; }
 .pv-boundary { fill: none; stroke: var(--soft); stroke-width: 1; stroke-dasharray: 5 5; }
 .pv-columns { display: grid; gap: 24px; }
