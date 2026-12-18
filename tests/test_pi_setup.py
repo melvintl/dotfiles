@@ -25,14 +25,35 @@ class PiSetupTest(unittest.TestCase):
         self.launcher.write_text("#!/usr/bin/env bash\n")
         self.link = self.home / ".local" / "bin" / "pi-box"
 
-    def setup(self, *args):
+    def setup(self, *args, path=os.defpath):
         result = subprocess.run(
             ["bash", str(self.repo / "bin" / "pi_setup.sh"), *args],
-            env={"HOME": str(self.home), "PATH": os.defpath},
+            env={"HOME": str(self.home), "PATH": path},
             text=True, capture_output=True, timeout=10,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
+
+    def extension_with_lockfile(self):
+        ext = self.repo / "pi" / "agent" / "extensions" / "ext"
+        ext.mkdir(parents=True)
+        (ext / "package.json").write_text("{}\n")
+        (ext / "package-lock.json").write_text("{}\n")
+        return ext
+
+    def fake_npm(self):
+        """An npm on PATH that logs its cwd and args and installs a marker."""
+        bin_dir = self.home.parent / "fakebin"
+        bin_dir.mkdir()
+        log = self.home.parent / "npm.log"
+        npm = bin_dir / "npm"
+        npm.write_text(
+            "#!/bin/sh\n"
+            f'echo "$PWD $*" >> "{log}"\n'
+            'mkdir -p node_modules && echo "{}" > node_modules/.package-lock.json\n'
+        )
+        npm.chmod(0o755)
+        return f"{bin_dir}{os.pathsep}{os.defpath}", log
 
     def test_launcher_is_linked_and_second_run_is_idempotent(self):
         self.setup()
@@ -59,6 +80,39 @@ class PiSetupTest(unittest.TestCase):
         output = self.setup("--dry-run")
         self.assertIn("link    pi-box launcher", output)
         self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_extension_deps_installed_once_with_npm_ci(self):
+        ext = self.extension_with_lockfile()
+        path, log = self.fake_npm()
+        output = self.setup(path=path)
+        self.assertIn("npm ci  extensions/ext", output)
+        self.assertEqual(log.read_text().split("\n")[0], f"{ext} ci --no-audit --no-fund")
+        output = self.setup(path=path)
+        self.assertIn("ok      extensions/ext deps", output)
+        self.assertEqual(len(log.read_text().splitlines()), 1)
+
+    def test_changed_lockfile_reinstalls(self):
+        ext = self.extension_with_lockfile()
+        path, log = self.fake_npm()
+        self.setup(path=path)
+        marker = ext / "node_modules" / ".package-lock.json"
+        os.utime(marker, (1, 1))
+        self.setup(path=path)
+        self.assertEqual(len(log.read_text().splitlines()), 2)
+
+    def test_dry_run_does_not_run_npm(self):
+        ext = self.extension_with_lockfile()
+        path, log = self.fake_npm()
+        output = self.setup("--dry-run", path=path)
+        self.assertIn(f"would: (cd {ext} && npm ci --no-audit --no-fund)", output)
+        self.assertFalse(log.exists())
+        self.assertFalse((ext / "node_modules").exists())
+
+    @unittest.skipIf(shutil.which("npm", path=os.defpath), "npm is on the default PATH")
+    def test_missing_npm_warns_without_failing(self):
+        self.extension_with_lockfile()
+        output = self.setup()
+        self.assertIn("warn    extensions/ext deps: npm not found", output)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,13 @@
 # settings with O_NOFOLLOW and ignores a symlink. Re-run this script after
 # editing it in the repo.
 #
+# Extensions with a package-lock.json (today only srt-sandbox) get their npm
+# dependencies installed with `npm ci`, because node_modules is gitignored.
+# Without them srt-sandbox fails to start and pi blocks the bash tool. The
+# install is skipped when node_modules is already newer than the lockfile.
+# On Linux the script also warns if the sandbox's system tools (bwrap, socat,
+# rg) are missing. See pi/SANDBOX.md.
+#
 # Usage: bin/pi_setup.sh [-n|--dry-run]
 
 set -euo pipefail
@@ -119,6 +126,39 @@ else
   run mkdir -p "$HOME/.local/bin"
   echo "link    pi-box launcher -> $src"
   run ln -s "$src" "$dest"
+fi
+
+# Extension npm dependencies. node_modules is gitignored, so a fresh clone has
+# none; npm writes node_modules/.package-lock.json on every install, which makes
+# it a cheap "installed and up to date" marker.
+for lock in "$SRC"/extensions/*/package-lock.json; do
+  [[ -e "$lock" ]] || continue
+  dir="$(dirname "$lock")"
+  name="extensions/$(basename "$dir")"
+  marker="$dir/node_modules/.package-lock.json"
+
+  if [[ -f "$marker" && ! "$lock" -nt "$marker" ]]; then
+    echo "ok      $name deps"
+    continue
+  fi
+  if ! command -v npm >/dev/null 2>&1; then
+    echo "warn    $name deps: npm not found; install Node.js, then re-run (pi blocks bash while srt-sandbox is enabled and missing its deps)"
+    continue
+  fi
+
+  echo "npm ci  $name"
+  if (( dry_run )); then
+    echo "  would: (cd $dir && npm ci --no-audit --no-fund)"
+  elif ! (cd "$dir" && npm ci --no-audit --no-fund); then
+    echo "warn    $name deps: npm ci failed; run it by hand in $dir"
+  fi
+done
+
+# srt-sandbox on Linux needs these on PATH; macOS uses the built-in sandbox-exec.
+if [[ "$(uname -s)" == "Linux" ]]; then
+  for tool in bwrap socat rg; do
+    command -v "$tool" >/dev/null 2>&1 || echo "warn    $tool not found: srt-sandbox needs it on Linux (see pi/SANDBOX.md)"
+  done
 fi
 
 if (( backed_up )); then
