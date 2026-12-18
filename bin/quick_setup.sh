@@ -10,11 +10,15 @@ cd "$DOTFILES"
 
 MODE="setup"
 DRY_RUN=0
+# Paths already in place are counted, not listed, unless VERBOSE=1 or -v.
+VERBOSE="${VERBOSE:-0}"
+SKIPPED=0
+CHANGED=0
 BACKUP_DIR="${BACKUP_DIR:-$HOME/.dotfiles-backup/$(date +%Y%m%d-%H%M%S)}"
 
 usage() {
   cat <<'EOF'
-Usage: bin/quick_setup.sh [--dry-run] [--doctor|--links-only|--bootstrap-only]
+Usage: bin/quick_setup.sh [--dry-run] [-v] [--doctor|--links-only|--bootstrap-only]
 
 Modes:
   setup             Link configs and clone shell/tmux deps (default)
@@ -25,6 +29,7 @@ Modes:
 
 Options:
   --dry-run         Print changes that would be made without writing
+  -v, --verbose     Also list paths that are already in place (or VERBOSE=1)
   -h, --help        Show this help
 EOF
 }
@@ -32,6 +37,7 @@ EOF
 while (($#)); do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
+    -v|--verbose) VERBOSE=1 ;;
     --doctor) MODE="doctor" ;;
     --links-only) MODE="links" ;;
     --bootstrap-only) MODE="bootstrap" ;;
@@ -43,10 +49,54 @@ done
 
 log() { printf '>> %s\n' "$*"; }
 
+# A path with $HOME shown as ~.
+tilde() {
+  case "$1" in
+    "$HOME" | "$HOME"/*) printf '~%s' "${1#"$HOME"}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# A path relative to the repo when it is in it, else as tilde shows it.
+short() {
+  case "$1" in
+    "$DOTFILES"/*) printf '%s' "${1#"$DOTFILES"/}" ;;
+    *) tilde "$1" ;;
+  esac
+}
+
+# Something already in place: counted, and listed only when verbose.
+skip() {
+  SKIPPED=$((SKIPPED + 1))
+  if ((VERBOSE)); then
+    log "$*"
+  fi
+}
+
+changed() { CHANGED=$((CHANGED + 1)); }
+
+summary() {
+  local verb="changed"
+  if ((DRY_RUN)); then
+    verb="would change"
+  fi
+  local hint=""
+  if ((SKIPPED && !VERBOSE)); then
+    hint=" (-v lists them)"
+  fi
+  log "$SKIPPED already in place$hint, $CHANGED $verb"
+}
+
 run() {
   if ((DRY_RUN)); then
-    printf 'dry-run: '
-    printf '%q ' "$@"
+    local arg
+    printf 'dry-run:'
+    for arg in "$@"; do
+      case "$arg" in
+        "$HOME"/*) printf ' ~/%q' "${arg#"$HOME"/}" ;;
+        *) printf ' %q' "$arg" ;;
+      esac
+    done
     printf '\n'
   else
     "$@"
@@ -72,7 +122,9 @@ backup_path() {
   mkdir_p "$(dirname "$backup")"
 
   run mv "$target" "$backup"
-  log "Backed up $target to $backup"
+  if ((!DRY_RUN)); then
+    log "Backed up $(tilde "$target") to $(tilde "$backup")"
+  fi
 }
 
 link_file() {
@@ -80,12 +132,16 @@ link_file() {
   local target="$2"
 
   if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
-    log "$target already links to $source"
+    skip "$(tilde "$target") already links to $(short "$source")"
     return 0
   fi
 
+  changed
   backup_path "$target"
   run ln -s "$source" "$target"
+  if ((!DRY_RUN)); then
+    log "Linked $(tilde "$target") -> $(short "$source")"
+  fi
 }
 
 copy_file() {
@@ -94,17 +150,28 @@ copy_file() {
 
   # ! -L: a symlink whose content matches is still not the independent copy we want
   if [[ -f "$target" && ! -L "$target" ]] && cmp -s "$source" "$target"; then
-    log "$target already matches $source"
+    skip "$(tilde "$target") already matches $(short "$source")"
     return 0
   fi
 
+  changed
   backup_path "$target"
   run cp "$source" "$target"
+  if ((!DRY_RUN)); then
+    log "Copied $(short "$source") to $(tilde "$target")"
+  fi
 }
 
+# remove_file <target> <why>: one line either way, saying why it goes.
 remove_file() {
-  local target="$1"
-  run rm "$target"
+  local target="$1" why="$2"
+  changed
+  if ((DRY_RUN)); then
+    printf 'dry-run: rm %s  # %s\n' "$(tilde "$target")" "$why"
+  else
+    rm "$target"
+    log "Removed $(tilde "$target") ($why)"
+  fi
 }
 
 write_file() {
@@ -115,15 +182,17 @@ write_file() {
   # content ending in one would never compare equal.
   # ! -L: a symlink whose content matches is still not the independent file we want
   if [[ -f "$target" && ! -L "$target" ]] && printf '%s' "$content" | cmp -s - "$target"; then
-    log "$target already up to date"
+    skip "$(tilde "$target") already up to date"
     return 0
   fi
 
+  changed
   backup_path "$target"
   if ((DRY_RUN)); then
-    log "Would write $target"
+    printf 'dry-run: write %s\n' "$(tilde "$target")"
   else
     printf '%s' "$content" > "$target"
+    log "Wrote $(tilde "$target")"
   fi
 }
 
@@ -138,10 +207,13 @@ clone_once() {
   local repo="$1" dest="$2"
 
   if [[ -d "$dest" ]]; then
-    log "$dest already present"
+    skip "$(tilde "$dest") already present"
   else
+    changed
     run git clone --quiet --depth 1 "$repo" "$dest"
-    log "Cloned $repo -> $dest"
+    if ((!DRY_RUN)); then
+      log "Cloned $repo -> $(tilde "$dest")"
+    fi
   fi
 }
 
@@ -280,23 +352,13 @@ link_configs() {
   # .vimrc moved to legacy/; drop the symlink earlier runs created so Vim does
   # not start with a dangling rc
   if [[ -L "$HOME/.vimrc" && "$(readlink "$HOME/.vimrc")" == "$DOTFILES/.vimrc" ]]; then
-    remove_file "$HOME/.vimrc"
-    if ((DRY_RUN)); then
-      log "Would remove stale ~/.vimrc link (config now lives in legacy/vimrc)"
-    else
-      log "Removed stale ~/.vimrc link (config now lives in legacy/vimrc)"
-    fi
+    remove_file "$HOME/.vimrc" "stale link; config now lives in legacy/vimrc"
   fi
   # tmux-session was retired; remove only symlinks owned by this repo.
   local retired_link
   for retired_link in "$HOME/.local/bin/tmux-session" "$HOME/.tmux-session"; do
     if [[ -L "$retired_link" && "$(readlink "$retired_link")" == "$DOTFILES/bin/tmux-session" ]]; then
-      remove_file "$retired_link"
-      if ((DRY_RUN)); then
-        log "Would remove retired tmux-session link: $retired_link"
-      else
-        log "Removed retired tmux-session link: $retired_link"
-      fi
+      remove_file "$retired_link" "retired tmux-session link"
     fi
   done
 
@@ -314,9 +376,7 @@ link_configs() {
   # Per-machine layer: identity + secrets live in ~/*.local, never in the repo.
   if [[ ! -f "$HOME/.gitconfig.local" ]]; then
     copy_file "$DOTFILES/.gitconfig.local.example" "$HOME/.gitconfig.local"
-    if ((DRY_RUN)); then
-      log "Would create ~/.gitconfig.local from template"
-    else
+    if ((!DRY_RUN)); then
       log "Created ~/.gitconfig.local — edit it and set your name/email before committing anything."
     fi
   fi
@@ -339,12 +399,7 @@ link_agent_skills() {
   # The whiteboard skill moved to the agent-skills repo; drop the symlink
   # earlier runs created so its linker is not blocked by a dangling one
   if [[ -L "$HOME/.claude/skills/whiteboard" && "$(readlink "$HOME/.claude/skills/whiteboard")" == "$DOTFILES/pi/agent/skills/whiteboard" ]]; then
-    remove_file "$HOME/.claude/skills/whiteboard"
-    if ((DRY_RUN)); then
-      log "Would remove stale ~/.claude/skills/whiteboard link (skill now lives in agent-skills)"
-    else
-      log "Removed stale ~/.claude/skills/whiteboard link (skill now lives in agent-skills)"
-    fi
+    remove_file "$HOME/.claude/skills/whiteboard" "stale link; skill now lives in agent-skills"
   fi
 
   if [[ ! -f "$AGENT_SKILLS/bin/link.sh" ]]; then
@@ -383,12 +438,15 @@ case "$MODE" in
   setup)
     link_configs
     bootstrap_shell_deps
+    summary
     ;;
   links)
     link_configs
+    summary
     ;;
   bootstrap)
     bootstrap_shell_deps
+    summary
     ;;
   doctor)
     doctor

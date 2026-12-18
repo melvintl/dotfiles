@@ -280,9 +280,11 @@ start_scenario() {
   mkdir -p "$HOME_DIR"
 }
 
-# run_setup <make target> <backup dir>: sets RUN_OUTPUT and RUN_STATUS.
+# run_setup <make target> <backup dir> [make var=value...]: sets RUN_OUTPUT
+# and RUN_STATUS.
 run_setup() {
   local target="$1" backup="$2"
+  shift 2
   RUN_STATUS=0
   RUN_OUTPUT="$(
     env -i \
@@ -291,7 +293,7 @@ run_setup() {
       BACKUP_DIR="$backup" \
       AGENT_SKILLS_DIR="$NO_AGENT_SKILLS" \
       GIT_STUB_LOG="$GIT_LOG" \
-      "$TOOLS/make" -C "$ROOT" --no-print-directory "$target" 2>&1
+      "$TOOLS/make" -C "$ROOT" --no-print-directory "$target" ${@+"$@"} 2>&1
   )" || RUN_STATUS=$?
 }
 
@@ -373,6 +375,15 @@ assert_rerun_is_noop() {
   assert_missing "$backup" "second run must not back anything up"
   assert_output_lacks "Backed up"
   assert_text_eq "second run must not clone again" "$git_before" "$(git_calls)"
+  # Paths already in place are counted, not listed, unless asked for.
+  assert_output_lacks "already links to"
+  assert_output_contains " 0 changed"
+
+  run_setup setup "$backup" VERBOSE=1
+  assert_run_ok "verbose rerun of make setup"
+  # shellcheck disable=SC2088 # a literal ~: setup prints HOME as ~
+  assert_output_contains "~/.bashrc already links to .bashrc"
+  assert_output_contains " 0 changed"
 }
 
 # --- fixtures ----------------------------------------------------------------
@@ -557,6 +568,7 @@ test_dry_run() {
   # Guard against a vacuous pass: the run must actually have previewed work.
   assert_output_contains "dry-run: ln -s "
   assert_output_contains "dry-run: git clone "
+  assert_output_contains " would change"
 }
 
 # --- main --------------------------------------------------------------------

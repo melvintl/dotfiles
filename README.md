@@ -23,7 +23,7 @@ More detail in the sub-READMEs: [nvim](nvim/README.md), [kanata](.config/kanata/
 
 ## Setup
 
-For shell and app configs, use `make setup` on both new and existing machines. [Pi config](#pi-config) uses the separate `make setup-pi` target. `make setup` is idempotent — existing links and clones are detected and skipped, only what's missing gets applied — so the fresh-machine command and the routine update command are the same. Preview any run with `make setup-dry-run`; inspect current state with `make doctor`.
+For shell and app configs, use `make setup` on both new and existing machines. [Pi config](#pi-config) uses the separate `make setup-pi` target. `make setup` is idempotent — existing links and clones are detected and skipped, only what's missing gets applied — so the fresh-machine command and the routine update command are the same. Preview any run with `make setup-dry-run`, which lists only what would change (add `VERBOSE=1` to also list what is already in place); inspect current state with `make doctor`.
 
 ### New machine
 
