@@ -342,6 +342,11 @@
       "hunk skill *": "allow",
       "hunk session *": "allow",
 
+      "~/.pi/agent/skills/browser-tools/browser-start.js*": "allow",
+      "~/.pi/agent/skills/browser-tools/browser-nav.js *": "allow",
+      "~/.pi/agent/skills/browser-tools/browser-eval.js *": "allow",
+      "~/.pi/agent/skills/browser-tools/browser-screenshot.js*": "allow",
+
       "lazygit --config": "allow",
       "omarchy menu keybindings --print": "allow",
       "pacman -Qi *": "allow",
