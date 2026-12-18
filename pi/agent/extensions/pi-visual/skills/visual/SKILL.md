@@ -223,6 +223,3 @@ for visual polish. Also test the underspecified broad requests and explicit brie
 and cross-topic composition regressions in `references/depth.md`; the detailed storyboard
 prompt alone does not test default depth or whether the approach generalises.
 Browser/loader checks cannot establish that an ordinary request receives a useful explanation.
-
-Design principles inspired by [visual-explainer](https://github.com/nicobailon/visual-explainer).
-This skill keeps pi-visual's existing shell, publishing tool and review channels.
