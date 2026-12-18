@@ -32,20 +32,22 @@ inside labelled regions. Never shrink their labels to fit.
    and directory listing. Decide what the reader must be able to reason about; map the
    important mechanisms to their evidence before drawing. For each figure ask: “After
    seeing this, the reader understands ___.” Do not diagram headings in place of mechanisms.
-2. **Choose the form per section**, not once for the document. Read `references/design.md`.
-   For a multi-section page, first sketch a private visual outline: each section's claim,
-   information shape, and representation. Read `references/storyboards.md` for examples.
-   Then read only the matching templates or library references. Templates are examples,
-   not a menu that every topic must fit. Keep one overall subject and visual identity;
-   answer its necessary subquestions rather than narrowing the subject to one superficial claim.
+2. **Storyboard before writing body prose.** For each relationship central to the answer,
+   record privately: the reader question → the concrete example and evidence → what in the
+   picture shows the answer (a labelled edge, branch, alignment, before/after change, etc.).
+   A compact page may need only one sketch. Read `references/design.md` and
+   `references/storyboards.md`; choose the form that reveals the relationship, not a template
+   for its own sake. If the sketch needs paragraphs to explain what moves or changes, redraw it.
 3. **Build the picture first.** Put each main visual in `<figure class="pv-figure">` with a
    `<figcaption>` stating its claim. Give SVGs an accessible name and readable labels.
-4. **Publish with render_ui.** All data is inline. The tool adds the shared components,
+   Before calling `render_ui`, apply the figures-only check below to the proposed figures.
+4. **Render with render_ui.** All data is inline. The tool adds the shared components,
    runs a best-effort browser check, and returns warnings and first-screen screenshots.
-5. **Inspect, fix, repeat.** Read the screenshots, not just the success line. Fix detected
-   issues in the body source and republish. Inspect below-fold content and test meaningful
-   controls with available browser tools. Only hand over the final URL. Earlier pages stay
-   in the index; publishing does not update them.
+   A returned URL is a draft until it passes review.
+5. **Inspect, fix, repeat.** Apply the figures-only check to the rendered page, including
+   below-fold figures. Fix layout issues and redraw any figure that fails the check, then
+   republish. Test meaningful controls separately. Hand over only the final URL. Earlier pages
+   stay in the index; publishing does not update them.
 6. **Be honest.** A skipped check is not browser verification. State a skipped check or
    remaining limitation in the handoff. Automated checks do not establish factual accuracy,
    full accessibility, or correct behaviour in every interaction state.
@@ -177,13 +179,19 @@ not readable text; `--line` is for subtle borders, not essential connectors.
 
 ## Before delivery
 
+**Required figures-only check.** Ignore surrounding prose, keeping labels, legends,
+figure captions and annotated examples. For each central relationship in the storyboard,
+answer the reader question and point to the visible evidence for the answer. A caption can
+state the takeaway; a caption that supplies the entire missing mechanism is not a pass.
+If the answer depends on prose cards, numbered narration, or a box-and-arrow diagram that
+only labels participants, redraw the figure before handing over the page. HTML, SVG and
+other formats all qualify when their visual structure shows the relationship. Passing
+browser checks or adding more figures does not satisfy this gate.
+
 - Does the first screen orient the reader, with the important mechanisms explained after it?
 - For a broad request, can the reader trace a concrete end-to-end path, locate its owners
   and state, and explain an important branch or failure? A four-box overview plus setup
   commands does not pass this check. Use the coverage checks in `references/depth.md`.
-- Temporarily ignore the paragraphs: can the pictures and their labels still convey the
-  main operation, important decision and consequence, or the comparison the question asks
-  for? Use this to find missing visual reasoning, not to demand text-free explanations.
 - Did you audit text-heavy stretches and repeated explanations across the full page,
   not only the first viewport? Can you name the distinct understanding each section adds?
   See `references/design.md` for visualise/shorten/keep and comparison checks.

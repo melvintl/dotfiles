@@ -111,11 +111,13 @@ carry the explanation, choose one of these actions:
 - **Keep:** retain text when qualifications, definitions, evidence or an argument are
   clearer in words. A complex caveat need not become a diagram.
 
-Privately apply a **remove-the-prose check**: with paragraphs temporarily ignored, can the
-visuals and labels convey the central operation, decision and consequence—or the central
-comparison for a non-process question? If not, locate the missing relationship and draw
-it rather than adding another summary box. This is a diagnostic, not an accessibility
-test or a requirement to eliminate prose; retain text alternatives and essential detail.
+Apply the skill's **figures-only check** before rendering and again on the rendered draft.
+Ignore surrounding prose; keep labels, captions, legends and annotated specimens. For each
+central claim, name the visible evidence: a labelled split that selects the outcome, a field
+that changes between states, an alignment that exposes a difference, and so on. If you can
+only cite a sentence that narrates the relationship, draw the missing relationship instead
+of adding a summary box. This check is not an accessibility test or a requirement to
+eliminate prose; retain text alternatives and essential detail.
 
 Do not satisfy this review with a diagram quota, a text-to-image ratio, smaller type,
 paragraphs inside cards, or mandatory animation. A picture earns space by reducing the
