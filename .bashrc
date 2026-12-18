@@ -29,5 +29,8 @@ command -v terraform >/dev/null 2>&1 && complete -o nospace -C terraform terrafo
 
 alias ll=ls # specifically for omarchy
 
+# Rust toolchain (rustup), only where it is installed.
+[[ -r ~/.cargo/env ]] && . ~/.cargo/env
+
 # Machine-local (untracked): API keys, client PATHs. Keep last so it wins.
 [[ -r ~/.bashrc.local ]] && source ~/.bashrc.local
