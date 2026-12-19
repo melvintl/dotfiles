@@ -1,4 +1,4 @@
-.PHONY: help check check-smoke test-setup test-doctor setup setup-dry-run setup-links setup-bootstrap setup-pi setup-pi-dry-run doctor fmt install-macos install-debian install-centos
+.PHONY: help check check-smoke test-setup test-doctor setup setup-dry-run setup-links setup-bootstrap setup-pi setup-pi-dry-run setup-claude setup-claude-dry-run doctor fmt install-macos install-debian install-centos
 
 help:
 	@echo "Machine setup:"
@@ -14,6 +14,10 @@ help:
 	@echo "Pi setup (optional):"
 	@echo "  make setup-pi         - Apply Pi config (separate from setup)"
 	@echo "  make setup-pi-dry-run - Preview Pi config changes"
+	@echo ""
+	@echo "Claude Code setup (optional):"
+	@echo "  make setup-claude         - Link claude/CLAUDE.md into ~/.claude"
+	@echo "  make setup-claude-dry-run - Preview Claude Code config changes"
 	@echo ""
 	@echo "Repo development:"
 	@echo "  make check           - Repo checks: syntax/lint/format + setup integration tests (fast; run locally before pushing)"
@@ -52,6 +56,12 @@ setup-pi:
 
 setup-pi-dry-run:
 	bash bin/pi_setup.sh --dry-run
+
+setup-claude:
+	bash bin/claude_setup.sh
+
+setup-claude-dry-run:
+	bash bin/claude_setup.sh --dry-run
 
 doctor:
 	bash bin/quick_setup.sh --doctor
