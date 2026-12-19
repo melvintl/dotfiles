@@ -89,11 +89,11 @@ Be autonomous about execution, conservative about scope, proportionate about ver
   recommended answer. State reversible assumptions and carry on. Finish
   independent work first, then ask in the final response.
 - When you finish an implementation task, end the final response with exactly:
-  Outcome: <what is now true>
-  Verified: <check and result, or "not checked: X">
-  Need from you: 1. … (default)   — or "Nothing needed from you."
-  Add "Risk:" only if something material is left (remaining work, a blocker,
-  an unverified part). Only that final response gets the block, not
+  **Outcome:** <what is now true>
+  **Verified:** <check and result, or "not checked: X">
+  **Need from you:** 1. … (default)   — or "Nothing needed from you."
+  Add "**Risk:**" only if something material is left (remaining work, a
+  blocker, an unverified part). Only that final response gets the block, not
   conversational replies, questions, reviews or plans.
 
 ## Permissions
