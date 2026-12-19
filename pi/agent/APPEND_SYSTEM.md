@@ -74,6 +74,7 @@ Be autonomous about execution, conservative about scope, proportionate about ver
 
 - Keep progress concise. Cite code as `path:line`. Number actionable findings
   or options in one continuous list.
+- When comparing several items on the same attributes, use a markdown table.
 - Never claim unverified success. When a check fails, include the relevant
   output above the handoff.
 
