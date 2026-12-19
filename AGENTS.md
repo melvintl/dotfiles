@@ -20,6 +20,9 @@ running machine at once, with no install step:
 - `pi/agent/*` (settings, extensions, `APPEND_SYSTEM.md`, permission config)
   is linked into `~/.pi/agent/`. A bad `pi/agent/settings.json` or extension
   breaks every Pi session.
+- `claude/CLAUDE.md` is linked to `~/.claude/CLAUDE.md` and loads in every
+  Claude Code session on every OS. Mark OS-specific rules inline ("On
+  macOS: …").
 - Shell, tmux, git and Neovim configs are linked from the repo root and
   `nvim/`.
 

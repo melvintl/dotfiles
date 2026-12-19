@@ -85,6 +85,7 @@ for path in \
   .config/leaf/config.toml \
   .config/leaf/one-dark.toml \
   .config/voxtype/config.toml \
+  claude/CLAUDE.md \
   nvim/init.lua
   do
   run_check "$path exists" require_file "$path"

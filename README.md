@@ -14,6 +14,7 @@ See [what each tool is for](INSTALL.md#what-each-tool-is-for) for a quick map of
 ├── shell/            shared aliases, PATH setup, and shell helpers
 ├── nvim/             Neovim setup
 ├── pi/               pi coding-agent config, specs, and Pi Box Docker setup
+├── claude/           Claude Code user instructions (CLAUDE.md)
 ├── .config/          app configs: kanata, lazygit, yazi, etc.
 ├── bin/              helper scripts and bootstrap scripts
 └── legacy/           retired Vim/i3 configs kept for reference
@@ -133,6 +134,19 @@ pi-box              # mount this project and open Pi
 The image, pinned extensions, theme, and custom `/clear` live in `pi/box/`;
 login, sessions, and personal settings persist in a separate Docker volume.
 See its README for first login, workmux support, and isolation limitations.
+
+### Claude Code config
+
+`make setup` does not apply the Claude Code config either. Run its own target from the repo root:
+
+```bash
+make setup-claude-dry-run   # preview changes
+make setup-claude           # link CLAUDE.md
+```
+
+These targets wrap `bin/claude_setup.sh`, which links `claude/CLAUDE.md` to `~/.claude/CLAUDE.md` (or `$CLAUDE_CONFIG_DIR/CLAUDE.md`), moving an existing file aside to `CLAUDE.md.backup-<timestamp>`. Only that file is shared: the rest of `~/.claude` (settings, history, caches, credentials, memory) stays per-machine.
+
+The same file is used on every OS, so mark a rule that applies to one OS inline, for example "On macOS: …". Claude Code tells the model which platform it is on. If OS-specific rules grow beyond a few lines, move them to per-OS files and have setup link the right one to a fixed name that `CLAUDE.md` imports.
 
 ### Agent skills
 
