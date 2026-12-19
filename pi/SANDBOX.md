@@ -91,6 +91,13 @@ command out of the sandbox. Braces are allowed, so tmux formats like
 system still asks before `git push`, `tmux send-keys`, `workmux run`,
 `workmux sandbox agent|shell` and any `gh` command that isn't read-only.
 
+The check ignores quoting, so a prompt or PR body passed inline (`-p '...(1)...'`)
+keeps the whole command sandboxed, where it fails. Pass long text as a file
+instead: `workmux add <name> -P <file>`, `workmux send <name> -f <file>`,
+`gh pr create --body-file <file>`. The extension tells the model this in its
+bash guidelines, and adds a note to the output when such a held-back command
+fails.
+
 The policy is global only. There is no per-project sandbox file, because the
 agent can write in the project and must not be able to loosen its own
 sandbox. The config is read once per session; start a new session after
@@ -151,7 +158,7 @@ There is no prompt when the sandbox blocks something; the command just fails:
 | `Operation not permitted` (macOS) or `No such file or directory` (Linux) for a file under `~` | hidden by `denyRead` |
 | `Permission denied` on `.env*` or a key file | `denyWrite` |
 | `CONNECT tunnel failed, response 403` | domain not in `allowedDomains` |
-| `error connecting to /private/tmp/tmux-*/default` | a tmux command with shell syntax (`$`, `|`, ...) stayed sandboxed; write it as a plain command |
+| `error connecting to /private/tmp/tmux-*/default`, or workmux panicking with `failed to create initial log file` | a tmux or workmux command with shell syntax (`$`, `|`, `(`, ..., even inside quotes) stayed sandboxed; write it as a plain command, with long text in a file |
 
 The extension adds a line to the system prompt telling the model to report
 these blocks instead of working around them. To allow something, edit
