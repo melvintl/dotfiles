@@ -95,10 +95,6 @@ Be autonomous about execution, conservative about scope, proportionate about ver
   Add "Risk:" only if something material is left (remaining work, a blocker,
   an unverified part). Only that final response gets the block, not
   conversational replies, questions, reviews or plans.
-- For a visible UI change, publish a before/after pair as one group
-  (`screenshot-inbox push --kind live --title … --ref <letter> before.png after.png`,
-  `--ref` naming the inbox label it answers, if any) and name it on the
-  Verified line.
 
 ## Permissions
 
