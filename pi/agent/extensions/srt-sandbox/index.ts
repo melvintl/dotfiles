@@ -19,7 +19,9 @@
  * `unsandboxedCommands` lists command prefixes (`git push`, `gh`) that need
  * credentials the sandbox hides (ssh-agent socket, gh token). Such a command
  * runs on the host only when it is a single simple command: anything with
- * shell operators, substitutions or redirects stays sandboxed.
+ * shell operators, substitutions or redirects stays sandboxed, even inside quotes.
+ * When such a held-back command fails, the result gets a note saying why, since
+ * the failure itself (an unwritable log, an unreachable tmux socket) does not.
  *
  * Enabled by `"enabled": true` in config.json or `pi --sandbox`; `--no-sandbox`
  * wins over both. If the sandbox fails to start, bash is blocked rather than
@@ -58,7 +60,11 @@ const SANDBOX_TMPDIR = "/tmp/claude";
 const GUIDELINE =
 	"bash runs in an OS sandbox. Run commands normally. If one fails with 'Read-only file system', " +
 	"'Permission denied' on a project file, a missing file under $HOME, or 'CONNECT tunnel failed, " +
-	"response 403', the sandbox blocked it: report what was blocked instead of working around it.";
+	"response 403', the sandbox blocked it: report what was blocked instead of working around it. " +
+	"Commands the sandbox config lets run on the host (such as gh, git push, tmux, workmux) do so only as one " +
+	"plain command: any of ; & | ` $ < > ( ) \\ or a newline, even inside quotes, keeps them sandboxed, " +
+	"where they fail. Write long text such as a prompt or PR body to a file first and pass its path: " +
+	"`workmux add <name> -P <file>`, `workmux send <name> -f <file>`, `gh pr create --body-file <file>`.";
 
 // On Linux, srt protects these names by mounting a read-only placeholder where
 // they do not exist yet, so inside the sandbox they show up as untracked files.
@@ -107,10 +113,22 @@ function runtimeConfig(config: SandboxConfig, cwd: string): SandboxRuntimeConfig
 	};
 }
 
-export function isUnsandboxed(command: string, prefixes: string[]): boolean {
+export function matchedHostPrefix(command: string, prefixes: string[]): string | undefined {
 	const trimmed = command.trim();
-	if (SHELL_SYNTAX.test(trimmed)) return false;
-	return prefixes.some((prefix) => trimmed === prefix || trimmed.startsWith(`${prefix} `));
+	return prefixes.find((prefix) => trimmed === prefix || trimmed.startsWith(`${prefix} `));
+}
+
+export function isUnsandboxed(command: string, prefixes: string[]): boolean {
+	return !SHELL_SYNTAX.test(command.trim()) && matchedHostPrefix(command, prefixes) !== undefined;
+}
+
+export function heldInSandboxNote(prefix: string): string {
+	return (
+		`Note: this matched the host command \`${prefix}\` but ran inside the sandbox, because it contains ` +
+		"one of ; & | ` $ < > ( ) \\ or a newline (quotes don't help). Run it again as one plain command: " +
+		"put long text in a file and pass its path (`workmux add <name> -P <file>`, " +
+		"`workmux send <name> -f <file>`, `gh ... --body-file <file>`)."
+	);
 }
 
 // The user's global excludes file is usually under the hidden $HOME, so the
@@ -212,13 +230,17 @@ export default function (pi: ExtensionAPI) {
 			if (state === "failed") {
 				throw new Error(`srt sandbox failed to start (${failure}); bash is blocked. Restart pi with --no-sandbox to run unsandboxed.`);
 			}
-			const sandboxed = state === "on" && manager && !isUnsandboxed(params.command, config.unsandboxedCommands ?? []);
+			const prefixes = config.unsandboxedCommands ?? [];
+			const sandboxed = state === "on" && manager && !isUnsandboxed(params.command, prefixes);
 			const tool = createBashToolDefinition(ctx.cwd, {
 				commandPrefix,
 				shellPath,
 				operations: sandboxed ? sandboxedOps(manager!, local, excludesFile) : local,
 			});
-			return tool.execute(id, params, signal, onUpdate, ctx);
+			const result = await tool.execute(id, params, signal, onUpdate, ctx);
+			const heldPrefix = sandboxed ? matchedHostPrefix(params.command, prefixes) : undefined;
+			if (!result.isError || !heldPrefix) return result;
+			return { ...result, content: [...result.content, { type: "text", text: heldInSandboxNote(heldPrefix) }] };
 		},
 	});
 
