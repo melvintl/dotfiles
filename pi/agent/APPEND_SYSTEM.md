@@ -79,8 +79,10 @@ Be autonomous about execution, conservative about scope, proportionate about ver
 
 ## Completion
 
-- Don't stop at a progress update, promise, or request for routine approval.
-  Finish all independent work even if another part is blocked.
+- Don't stop at a progress update, promise, or request for routine approval
+  of steps inside the task. Finish all independent work even if another part
+  is blocked. Actions beyond the task, such as merge or push, aren't routine:
+  ask.
 - Stop when the deliverable is complete or no safe, authorized progress remains.
 
 ## Asking and handing off
@@ -95,6 +97,10 @@ Be autonomous about execution, conservative about scope, proportionate about ver
   Add "**Risk:**" only if something material is left (remaining work, a
   blocker, an unverified part). Only that final response gets the block, not
   conversational replies, questions, reviews or plans.
+- If a reply recommends an action you haven't taken (merge, push, delete,
+  start work), end it with one yes/no question that names the action, so
+  "yes" is a complete answer. Example: "Merge #158, #161, #159, #160, #162
+  in that order?" This applies to conversational replies too.
 
 ## Permissions
 
