@@ -34,12 +34,14 @@
 			"~/.config/mise",
 			"~/.local/bin",
 			"~/.local/share/mise",
+			"~/.local/share/uv/python",
+			"~/.config/ripgrep",
 			"~/.cache",
 			"~/.npm",
 			"~/.cargo",
 			"~/.rustup"
 		],
-		"allowWrite": [".", "/tmp", "~/.cache", "~/.npm", "~/.cargo/registry", "~/.cargo/git"],
+		"allowWrite": [".", "/tmp", "/private/tmp", "~/.cache", "~/.npm", "~/.cargo/registry", "~/.cargo/git"],
 		"denyWrite": [".env*", "*.pem", "*.key", "*.p12", "*.pfx"]
 	}
 }
