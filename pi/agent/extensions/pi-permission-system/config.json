@@ -78,6 +78,7 @@
     "get_search_content": "allow",
 
     "subagent": "allow",
+    "subagent_launch": "allow",
     "subagents_enable": "allow",
     "subagent_supervisor": "allow",
     "bg_wait": "allow",
