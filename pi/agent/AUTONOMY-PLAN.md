@@ -277,3 +277,10 @@ Config lives in `~/myprojects/dotfiles/pi/agent/` and is symlinked into
 - 2026-12-18: re-added `pi-context-view` (0.10.0, same as Pi Box) on the
   owner's request; `/context` is wanted on the host after all. pi-goal and
   pi-plan-mode stay removed.
+- 2026-12-22: allowed reads of `/tmp`, `/tmp/*`, `/private/tmp` and
+  `/private/tmp/*` (`external_directory_read`) and `mktemp -d /tmp/*` (bash).
+  In a review batch, 14 of 21 prompts were agents reading their own
+  screenshots under `/private/tmp` (pi passes the resolved path, which a
+  `/tmp/*` rule doesn't match) or making scratch dirs with `mktemp -d`. The
+  srt sandbox already allows `/tmp` writes and `python3`/`node` are allowed,
+  so these prompts protected nothing. Bare `mktemp *` still asks.
