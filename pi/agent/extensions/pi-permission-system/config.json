@@ -154,6 +154,7 @@
       "du *": "allow",
       "df *": "allow",
       "mkdir *": "allow",
+      "mktemp -d /tmp/*": "allow",
       "touch *": "ask",
       "cp *": "ask",
       "mv *": "ask",
@@ -492,7 +493,11 @@
       "~/.agents": "allow",
       "~/.agents/*": "allow",
       "/var/folders/*/*/T/*": "allow",
-      "/private/var/folders/*/*/T/*": "allow"
+      "/private/var/folders/*/*/T/*": "allow",
+      "/tmp": "allow",
+      "/tmp/*": "allow",
+      "/private/tmp": "allow",
+      "/private/tmp/*": "allow"
     }
   }
 }
