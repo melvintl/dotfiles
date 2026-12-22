@@ -73,8 +73,8 @@ first and then runs in the sandbox.
 
 | Setting | Value |
 |---|---|
-| Read | `denyRead: ["~"]`, so all of `$HOME` is hidden except the `allowRead` entries: the project, `~/code`, `~/mynotes`, `~/myprojects`, `~/Work`, git config (`~/.gitconfig`, `~/.gitconfig.local`, `~/.config/git`), `~/.config/mise`, `~/.pi/agent/skills`, `~/.agents`, `~/.local/bin`, `~/.local/share/mise`, and the package caches |
-| Write | the project, `/tmp`, `~/.cache`, `~/.npm`, `~/.cargo/registry`, `~/.cargo/git` |
+| Read | `denyRead: ["~"]`, so all of `$HOME` is hidden except the `allowRead` entries: the project, `~/code`, `~/mynotes`, `~/myprojects`, `~/Work`, git config (`~/.gitconfig`, `~/.gitconfig.local`, `~/.config/git`), `~/.config/mise`, `~/.pi/agent/skills`, `~/.agents`, `~/.local/bin`, `~/.local/share/mise`, `~/.local/state/aven` (the aven task database), and the package caches |
+| Write | the project, `/tmp`, `~/.local/state/aven`, `~/.cache`, `~/.npm`, `~/.cargo/registry`, `~/.cargo/git` |
 | Never writable | `.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`; added by the extension: pi's extensions directory, `settings.json` (both resolved through symlinks) and the project's `.pi/` if it exists; added by srt: `.git/hooks`, `.git/config`, shell rc files, `.vscode`, `.idea`, `.mcp.json` |
 | Network | GitHub, and the npm, PyPI, crates.io and Go module registries; every other domain is blocked |
 | Localhost | `allowLocalBinding: true`: commands can reach and open local ports (dev servers, Chrome's debug port for the browser-tools skill). Internet access stays on the domain allowlist |
