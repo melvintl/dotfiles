@@ -51,13 +51,14 @@ export async function run(): Promise<void> {
 		check([...tools.values()].every((tool) => tool.description.length > 120 && !/\bskill\b/.test(tool.description.replace(/Read the `visual` skill[^.]*\./, ""))), "every tool description stands on its own");
 		check(/when a few sentences|plain text/i.test((tools.get("render_ui")!.promptGuidelines ?? []).join(" ")) && /edit_ui/.test((tools.get("render_ui")!.promptGuidelines ?? []).join(" ")), "the guidelines say when not to make a page and to edit instead of republishing");
 		check(((await handlers.get("resources_discover")!({}, ctx)) as { skillPaths: string[] }).skillPaths.some((path) => existsSync(join(path, "visual", "SKILL.md"))), "the skill directory it announces exists");
-		await handlers.get("session_start")!({}, ctx);
-
 		const call = (name: string, params: Record<string, unknown>) => tools.get(name)!.execute("call-1", params, undefined, undefined, ctx);
 		const textOf = (result: { content: { type: string; text?: string }[] }) => result.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
-		// list_ui hands out URLs, so it answers only once the server is up, even as the session's first call.
+		// list_ui hands out URLs, so it answers only once the server is up: here before anything else has started it.
+		const downBefore = await fetch(`http://localhost:${port}/api/health`).then((res) => res.ok, () => false);
 		await call("list_ui", {});
-		check(await fetch(`http://localhost:${port}/api/health`).then((res) => res.ok, () => false), "the server answers as soon as list_ui has returned, straight after session start");
+		check(!downBefore && await fetch(`http://localhost:${port}/api/health`).then((res) => res.ok, () => false), "the server was not up, and answers as soon as list_ui has returned", { downBefore });
+		await handlers.get("session_start")!({}, ctx);
+
 
 		const made = await call("render_ui", { title: "Tool page", kind: "document", summary: "A page from the test.", html: '<p class="pv-lead"><strong>First.</strong> Draft one.</p>' });
 		const id: string = made.details.id;

@@ -2,6 +2,7 @@
  * The viewer in a real browser: what a reader does with the URL the tools hand out.
  * Needs Chrome. Without one the suite is skipped, unless PI_VISUAL_CHECK=1 (CI) demands it.
  */
+import { readFileSync, writeFileSync } from "node:fs";
 import { addNote, editVisual, readNotes, saveVisual, touchSession } from "../core.ts";
 import { serve } from "../server.ts";
 import type { Server } from "node:http";
@@ -21,10 +22,30 @@ pick.value = pv.store.get("choice", "one");
 document.getElementById("seen").textContent = pick.value + "/" + pv.store.get("probe", "none");
 pick.addEventListener("change", () => pv.store.set("choice", pick.value));
 </script>` });
+	// A page published before large state travelled by the frame's name: its file carries the runtime of its day.
+	const oldTool = saveVisual(dir, { title: "Tool from before", kind: "app", html: `<output id="seen"></output><script>document.getElementById("seen").textContent = String(pv.store.get("big", "")).length + "/" + pv.store.get("n", 0); pv.store.set("n", pv.store.get("n", 0) + 1);</script>` });
+	const oldSource = readFileSync(oldTool.file, "utf8");
+	const oldPatched = oldSource.replace(/named: true/g, "named: false").replace("window.name.startsWith(NAMED)", "false");
+	if (oldPatched === oldSource || /named: true|startsWith\(NAMED\)/.test(oldPatched)) throw new Error("the runtime no longer has the lines this test turns off");
+	writeFileSync(oldTool.file, oldPatched);
 	// Blocks that must stay whole leave a gap at the foot of each sheet: 12 blocks of 400px are 6 sheets, not 5.
 	const gaps = saveVisual(dir, { title: "Blocks kept whole", kind: "document", html: `<p class="pv-lead">Lead.</p>${Array.from({ length: 12 }, (_, i) => `<pre style="height:400px">block ${i + 1}</pre>`).join("")}<p id="end">The last line.</p>` });
 	const prose = saveVisual(dir, { title: "Prose", kind: "document", html: `<p id="long">${"Request volume varied by less than six percent over the month, so load does not explain the change in the error rate. ".repeat(5)}</p><blockquote><p>We ship on Friday.</p><cite>The release note</cite></blockquote><div style="width:260px"><fieldset><legend>Endpoint</legend><select><option>GET /prices/with/a/very/long/path/that/would/stick/out/of/a/narrow/panel</option></select></fieldset></div>` });
 	const deck = saveVisual(dir, { title: "Four slides", kind: "deck", html: [1, 2, 3, 4].map((n) => `<section class="pv-slide"><h2>Slide ${n}</h2><p>Point ${n}.</p></section>`).join("") });
+	// O3-1, O3-6: small values, events one step apart, more series than colours, grouped bars too narrow for every value.
+	const charts3 = saveVisual(dir, { title: "Charts 3", kind: "document", html: `
+<figure class="pv-figure" id="tiny"><figcaption>Error rate by day.</figcaption></figure>
+<div class="pv-columns"><p>Beside the chart.</p><figure class="pv-figure" id="half"><figcaption>A long series name in half the width.</figcaption></figure></div>
+<figure class="pv-figure" id="events"><figcaption>Three changes in three days.</figcaption></figure>
+<figure class="pv-figure" id="nine"><figcaption>Nine regions.</figcaption></figure>
+<figure class="pv-figure" id="grouped"><figcaption>Four series in twelve groups.</figcaption></figure>
+<script>
+pv.chart("#half", { label: "Half", x: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], series: [{ name: "requests answered from the regional cache without touching the origin", values: [1200000, 1300000, 1250000, 1400000, 1500000, 1450000, 1600000] }, { name: "requests that had to go back to the origin servers in another region", values: [200000, 210000, 190000, 220000, 230000, 210000, 240000] }] });
+pv.chart("#tiny", { label: "Error rate", x: ["Mon", "Tue", "Wed", "Thu"], series: [{ name: "errors", values: [0.001, 0.002, 0.004, 0.003] }] });
+pv.chart("#events", { label: "Latency", x: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"], series: [{ name: "p95", values: [9, 8, 7, 6, 6, 5, 5, 5, 4, 4, 4, 4] }], marks: [{ x: "3", label: "cache on" }, { x: "4", label: "region 2 added" }, { x: "5", label: "pool doubled" }] });
+pv.chart("#nine", { label: "Requests by region", x: ["Mon", "Tue", "Wed"], series: Array.from({ length: 9 }, (_, i) => ({ name: "region " + (i + 1), values: [10 + i * 7, 14 + i * 7, 12 + i * 7] })) });
+pv.chart("#grouped", { type: "bar", label: "Grouped", x: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], series: [{ name: "a", values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] }, { name: "b", values: [120000, 130000, 125000, 99000, 101000, 140000, 150000, 160000, 170000, 180000, 190000, 200000] }, { name: "c", values: [5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5] }, { name: "d", values: [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7] }] });
+</script>` });
 	// pv.chart on ordinary awkward data (O2-1, O2-5, O2-6).
 	const charts = saveVisual(dir, { title: "Charts", kind: "dashboard", html: `
 <div class="pv-grid"><figure class="pv-figure span-4" id="h2"><figcaption>Before and after, by endpoint.</figcaption></figure>
@@ -79,6 +100,15 @@ for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] 
 			await wait(700);
 			const settled = await tab.frame<number>(report.name, `Math.round(document.getElementById("p40").getBoundingClientRect().top)`);
 			check(after && Math.abs(settled - before) <= 20, "a live reload keeps the paragraph being read in place, though content was added above it", { before, settled });
+			// O3-5: the same when the blocks being read are reworded in the edit that adds content above them.
+			editVisual(dir, { page: report.id, baseVersion: 2, edits: [
+				{ old_text: "<h2>Section 1</h2>", new_text: `<div style="height:310px">More added above.</div><h2>Section 1</h2>` },
+				{ old_text: `<h2>Section 40</h2><p id="p40">Paragraph 40 of the report`, new_text: `<h2>Part forty</h2><p id="p40">Reworded: the fortieth paragraph of the report` },
+			] });
+			await until(async () => (await tab.frame<string>(report.name, `document.getElementById("p40").textContent`).catch(() => "")).startsWith("Reworded"), 6000);
+			await wait(900);
+			const reworded = await tab.frame<number>(report.name, `Math.round(document.getElementById("p40").getBoundingClientRect().top)`);
+			check(Math.abs(reworded - before) <= 20, "and when the paragraph being read was itself reworded in that edit", { before, reworded });
 
 			// Notes: the box opens only after "Add note"; the state line says who hears.
 			await tab.goto(`${base}/${report.id}`);
@@ -110,6 +140,21 @@ for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] 
 			await wait(300);
 			await tab.goto(`${base}/${tool.id}`);
 			check(await seen() === "three/123:0", "and small state goes back to travelling in the address", await seen());
+			// The same viewer with a page made before that: mid-sized state still arrives (by the address, as it
+			// always did), and state too long for an address is withheld without being overwritten by what the page saves.
+			const oldSeen = () => tab.frame<string>(oldTool.name, `document.getElementById("seen")?.textContent`).catch(() => "blank");
+			await tab.goto(`${base}/${oldTool.id}`);
+			await tab.frame(oldTool.name, `pv.store.set("big", "x".repeat(300000))`);
+			await wait(500);
+			await tab.goto(`${base}/${oldTool.id}`);
+			check(await oldSeen() === "300000/1", "a page published before the change still gets 300,000 characters of saved state", await oldSeen());
+			await tab.frame(oldTool.name, `pv.store.set("big", "x".repeat(1700000))`);
+			await wait(700);
+			await tab.goto(`${base}/${oldTool.id}`);
+			await wait(400);
+			const oldKept = await tab.eval<number>(`(localStorage.getItem("pv-store:${oldTool.id}") || "").length`);
+			const oldTold = await tab.eval<string>(`document.getElementById("status").textContent`);
+			check(await oldSeen() === "0/0" && oldKept > 1700000 && /published before large saved state/.test(oldTold), "past what an address carries, such a page opens without its state, the state stays stored, and the reader is told", { seen: await oldSeen(), oldKept, oldTold });
 			check(readNotes(dir, report.id)[0].delivered === undefined, "the viewer does not claim delivery before a session took the note");
 
 			// A deck answers the arrow keys straight after load, with focus wherever the browser put it.
@@ -126,6 +171,12 @@ for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] 
 			await wait(300);
 			await tab.goto(`${base}/${deck.name}`, { settle: 600 });
 			check(await tab.pdfPages() === 4, "a deck prints one slide per sheet", await tab.pdfPages());
+			// O3-3, O3-7: on landscape sheets, from the file and from the viewer's address alike.
+			const deckFile = await tab.pdfPaper();
+			await tab.goto(`${base}/${deck.id}`, { settle: 1200 });
+			const deckViewer = await tab.pdfPaper();
+			check(deckFile.pages === 4 && deckFile.landscape, "a deck's file prints four landscape sheets for four slides", deckFile);
+			check(deckViewer.pages === 4 && deckViewer.landscape, "and so does the deck printed from the viewer's address", deckViewer);
 
 			// Reading polish (O2-12, O2-13): a comfortable line, styled quotes and field sets, a clean printed header.
 			await tab.goto(`${base}/${prose.name}`, { width: 1280, height: 900, settle: 400 });
@@ -163,6 +214,28 @@ for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] 
 			check(!drawn.neg.ticks.some((tick) => /^-0/.test(tick)) && drawn.neg.ticks.includes("0") && !drawn.neg.clash, "a bar chart with negatives has no \"-0\" tick and no value printed over an x label", drawn.neg);
 			check(new Set(drawn.lines.strokes).size === 3 && drawn.lines.strokes[2] === "var(--orange)", "series without a colour skip the colour another series named", drawn.lines.strokes);
 			check(drawn.lines.mark.includes("cache on") && drawn.refused.length === 2 && /takes y/.test(drawn.refused[0]) && /not one of the x labels/.test(drawn.refused[1]), "marks: [{ x }] marks an event on the x axis, and a mark that cannot be drawn is refused", drawn);
+			await tab.goto(`${base}/${charts3.name}`, { width: 1280, height: 900, settle: 600 });
+			const drawn3 = await tab.eval<{ ticks: string[]; overlap: number; lines: string[]; values: number; bars: number }>(`(() => {
+				const rect = (el) => el.getBoundingClientRect();
+				const hit = (a, b) => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+				const names = [...document.querySelectorAll("#events .pv-chart-label")].map(rect);
+				let overlap = 0;
+				names.forEach((a, i) => names.slice(i + 1).forEach((b) => { if (hit(a, b)) overlap++; }));
+				return {
+					ticks: [...document.querySelectorAll('#tiny [data-pv-axis="value"]')].map((el) => el.textContent),
+					overlap,
+					lines: [...document.querySelectorAll("#nine .pv-chart-line")].map((el) => el.getAttribute("stroke") + (el.classList.contains("is-dashed") ? " dashed" : "")),
+					values: document.querySelectorAll("#grouped .pv-chart-value").length,
+					bars: document.querySelectorAll("#grouped svg rect").length,
+				};
+			})()`);
+			await tab.goto(`${base}/${charts3.name}`, { width: 1024, height: 800, settle: 600 });
+			const wide = await tab.eval<{ scroll: number; inner: number; table: number }>(`({ scroll: document.documentElement.scrollWidth, inner: innerWidth, table: document.querySelector("#half .pv-sr table").rows.length })`);
+			check(wide.scroll <= wide.inner && wide.table === 8, "the chart's hidden data table does not widen the page at 1024px, and is still there for a screen reader", wide);
+			check(drawn3.ticks.length >= 3 && new Set(drawn3.ticks).size === drawn3.ticks.length && drawn3.ticks.includes("0.001"), "no two ticks of a y axis have the same text when the values are 0.001 to 0.004", drawn3.ticks);
+			check(drawn3.overlap === 0, "the names of three events one step apart do not print over each other", drawn3.overlap);
+			check(drawn3.lines.length === 9 && new Set(drawn3.lines).size === 9, "nine lines are told apart: the colours that repeat are dashed", drawn3.lines);
+			check(drawn3.bars === 48 && (drawn3.values === 0 || drawn3.values === 48), "grouped bars carry a value on every bar or on none", drawn3);
 			await tab.goto(`${base}/${charts.name}`, { width: 1024, height: 800, settle: 600 });
 			const small = await tab.eval<number>(`Math.min(...[...document.querySelectorAll("svg.pv-chart text")].map((el) => parseFloat(getComputedStyle(el).fontSize) * (el.ownerSVGElement.getBoundingClientRect().width / el.ownerSVGElement.viewBox.baseVal.width)))`);
 			check(small >= 12, `chart text in a narrow tile at 1024px is drawn at ${small.toFixed(1)}px (12px or more)`);

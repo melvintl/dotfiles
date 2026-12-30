@@ -20,6 +20,8 @@ export interface Tab {
 	click(x: number, y: number): Promise<void>;
 	/** The page printed with Chrome's defaults; returns the number of sheets. */
 	pdfPages(): Promise<number>;
+	/** Printed with the page's own paper size (@page), as the browser's print dialog does: sheets and their shape. */
+	pdfPaper(): Promise<{ pages: number; landscape: boolean }>;
 	/** Console errors, exceptions and failed requests since the last goto. */
 	errors(): string[];
 	send(method: string, params?: Record<string, unknown>, sessionId?: string): Promise<any>;
@@ -113,6 +115,12 @@ export async function withBrowser<T>(fn: (tab: Tab) => Promise<T>): Promise<T | 
 				const { data } = await send("Page.printToPDF", { printBackground: false });
 				const pdf = Buffer.from(data, "base64").toString("latin1");
 				return (pdf.match(/\/Type\s*\/Page[^s]/g) ?? []).length;
+			},
+			async pdfPaper() {
+				const { data } = await send("Page.printToPDF", { printBackground: false, preferCSSPageSize: true });
+				const pdf = Buffer.from(data, "base64").toString("latin1");
+				const boxes = [...pdf.matchAll(/\/MediaBox\s*\[\s*[\d.]+\s+[\d.]+\s+([\d.]+)\s+([\d.]+)\s*\]/g)].map((box) => Number(box[1]) > Number(box[2]));
+				return { pages: (pdf.match(/\/Type\s*\/Page[^s]/g) ?? []).length, landscape: boxes.length > 0 && boxes.every(Boolean) };
 			},
 			errors() {
 				return events.flatMap((event) => {

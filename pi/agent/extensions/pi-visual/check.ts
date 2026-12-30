@@ -23,6 +23,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Readable, Writable } from "node:stream";
 import { collectBaked, guardPage, hideProse, inspectContent, inspectGeometry, inspectLegibility, inspectPage, type Finding } from "./inspect.ts";
+import { loadingText } from "./core.ts";
 import { BAKED_MARK, CDN_ORIGINS, jsonForScript } from "./shell.ts";
 
 export interface VisualCheck {
@@ -232,7 +233,8 @@ function runtimeFindings(errors: string[], page = ""): Finding[] {
 /** Library URLs in the source that do not name an exact version: the page would change when the library does. */
 function floatingVersions(source: string): Finding[] {
 	const found: Finding[] = [];
-	for (const match of source.matchAll(/https:\/\/(?:cdn\.jsdelivr\.net\/(?:npm|gh)\/|unpkg\.com\/)((?:@[\w.-]+\/)?[\w.-]+)(?:@([^/"'`\s)]+))?/g)) {
+	// Only what the page loads: a URL written out for the reader is not a dependency.
+	for (const match of loadingText(source).matchAll(/https:\/\/(?:cdn\.jsdelivr\.net\/(?:npm|gh)\/|unpkg\.com\/)((?:@[\w.-]+\/)?[\w.-]+)(?:@([^/"'`\s)]+))?/g)) {
 		const [url, name, version] = match;
 		if (version && /^\d+\.\d+\.\d+/.test(version)) continue;
 		found.push([3, "a library version is not exact", `${url} (${version ? `"${version}" follows new releases` : "no version"})`, `name the full version, like ${name}@1.2.3, so the page does not change or break when the library does; references/libraries.md lists tested ones`]);

@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-	StaleBaseError, addNote, applyEdits, claimNotes, listener, projectRoot, deleteVisual, lintBody, listTrash, liveSessions, touchSession, readVersion, recordCheck, restoreDeleted, restoreVisual, describeNote, editVisual, ensureIndex, findVisuals, listPages, listVisuals, pinVisual, readNotes, readVisual,
+	StaleBaseError, addNote, applyEdits, claimNotes, listener, loadingText, projectRoot, deleteVisual, lintBody, listTrash, liveSessions, touchSession, readVersion, recordCheck, restoreDeleted, restoreVisual, describeNote, editVisual, ensureIndex, findVisuals, listPages, listVisuals, pinVisual, readNotes, readVisual,
 	refuseSecretPath, resolvePage, resolveRequest, saveVisual, slugify, updateNotes, validate, versionFile,
 } from "../core.ts";
 import { DARK_TOKENS, LIGHT_TOKENS, TEXT_TOKENS } from "../shell.ts";
@@ -297,6 +297,36 @@ export async function run(): Promise<void> {
 	const r3Any = claimNotes(r3Notes, { key: "peer-key", session: "peer-1", project: "shop", root: r3Root });
 	check(r3Any.length === 1 && r3Any[0].via === "any" && listener(r3Notes, listVisuals(r3Notes).find((page) => page.id === r3Bare)!) !== undefined, "a note on a page with no project goes to any running session", r3Any.map((item) => item.via));
 
+	// E3-3: on a disk that ignores case, a credential path spelled in another case is the same file and is refused.
+	const r3Home = tempDir("home");
+	const r3HomeWas = process.env.HOME;
+	process.env.HOME = r3Home;
+	try {
+		mkdirSync(join(r3Home, ".ssh"));
+		writeFileSync(join(r3Home, ".ssh", "id_probe"), "not a key");
+		check(r2Refused(join(r3Home, ".ssh", "id_probe")), "a file under ~/.ssh is refused (home is a scratch directory here)");
+		if (existsSync(join(r3Home, ".SSH", "id_probe"))) check(r2Refused(join(r3Home, ".SSH", "id_probe")) && r2Refused(join(r3Home, ".Ssh", "ID_PROBE")), "and so is the same file spelled ~/.SSH/id_probe on a disk that ignores case");
+	} finally { process.env.HOME = r3HomeWas; }
+
+	// E3-5: stored copies of a replaced file are kept only while a kept version uses them.
+	const r3Blobs = tempDir("blobs");
+	const r3Csv = join(r3Blobs, "rows.csv");
+	writeFileSync(r3Csv, `n,v\n${"0,zero\n".repeat(200)}`);
+	const r3Grow = saveVisual(r3Blobs, { title: "Replaced often", html: `<p>The mark @@pv-blob:0123456789abcdef:b64@@ is text here.</p><script>window.rows = pv.file("rows.csv");</script>`, files: [{ path: r3Csv }] });
+	for (let n = 1; n <= 30; n++) {
+		writeFileSync(r3Csv, `n,v\n${`${n},row-of-version-${n + 1}\n`.repeat(200)}`);
+		editVisual(r3Blobs, { page: r3Grow.id, baseVersion: n, edits: [], files: [{ path: r3Csv }] });
+	}
+	const r3Stored = readdirSync(join(r3Blobs, "_pv", r3Grow.id, "blobs")).length;
+	check(r3Stored === 21, "after 30 replacements a page holds 21 copies of the file: one for each version that can still be opened", r3Stored);
+	// N5b: an old version is served with the file it had then, put back from the stored copy.
+	const r3Old = readVersion(r3Blobs, r3Grow.id, 25) ?? "";
+	check(r3Old.includes("row-of-version-25") && !r3Old.includes("row-of-version-26") && !/@@pv-blob:[0-9a-f]{16}:json@@/.test(r3Old), "an older version is served with the file contents it had then", r3Old.length);
+	const r3Mark = /@@pv-blob[^<]*/.exec(r3Old)?.[0];
+	check(r3Mark === "@@pv-blob:0123456789abcdef:b64@@ is text here.", "and text in the page that looks like a stored-file mark stays as written", r3Mark);
+	await rejects(() => restoreVisual(r3Blobs, { page: r3Grow.id, baseVersion: 31, version: 2 }), /stored copy is gone: copies are kept for the newest 21 versions/, "restoring a version whose file copy was dropped says so and how to get there");
+	check(restoreVisual(r3Blobs, { page: r3Grow.id, baseVersion: 31, version: 20 }).version === 32 && readFileSync(join(r3Blobs, `${r3Grow.id}.html`), "utf8").includes("row-of-version-20"), "restoring a kept version brings its file back");
+
 	// P2-4: the trash can be listed and a page brought r2Back.
 	const binned = deleteVisual(r2Rank, "Queue notes");
 	check(listTrash(r2Rank).some((item) => item.id === binned.id) && !existsSync(join(r2Rank, `${binned.id}.html`)), "a deleted page is listed in the trash");
@@ -316,6 +346,11 @@ export async function run(): Promise<void> {
 	// A2-8: source slips the browser forgives.
 	const r2Lint = lintBody('<figure id="f"></figure><div id="f"><p>dup<div><script>const s = "<div>";</script>');
 	check(r2Lint.length === 2 && /"f" ×2/.test(r2Lint[0]) && /2 <div> are never closed/.test(r2Lint[1]) && lintBody('<div id="a"><p id="b">fine</p></div><ul><li>x</ul>').length === 0, "lintBody reports duplicate ids and unclosed blocks, and ignores tags inside scripts", r2Lint);
+	// A3-2, E3-4: tag names and "id =" inside an attribute value or shown as text are not markup.
+	check(lintBody('<p aria-label="A <div> and a <table>" title="the id = 5 rule">x</p><p title="the id = 5 rule">y</p><p>Write <code>&lt;div id="a"&gt;</code> twice: <code>&lt;div id="a"&gt;</code></p><div data-note=\'<ul id="z">\' id="z"></div>').length === 0, "lintBody does not count tags or ids that are inside attribute values or escaped text", lintBody('<p aria-label="A <div> and a <table>" title="the id = 5 rule">x</p><p title="the id = 5 rule">y</p>'));
+	check(lintBody('<div id="a" title="x > y <div>"><div id="a"></div>').length === 2, "and still reports a repeated id and an unclosed block when attribute values hold > or tag names");
+	const r3Loads = loadingText('<p>See <code>https://cdn.jsdelivr.net/npm/d3</code>.</p><script type="module">import x from "https://cdn.jsdelivr.net/npm/chart.js@4";</script><link href="https://unpkg.com/a.css">');
+	check(r3Loads.includes("npm/chart.js@4") && r3Loads.includes("unpkg.com/a.css") && !r3Loads.includes("npm/d3"), "loadingText keeps script text and src/href values, and leaves out URLs shown to the reader", r3Loads);
 
 	section("core: tokens");
 	for (const [name, palette] of [["dark", DARK_TOKENS], ["light", LIGHT_TOKENS]] as const) {

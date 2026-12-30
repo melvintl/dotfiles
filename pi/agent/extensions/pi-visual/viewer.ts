@@ -72,6 +72,14 @@ iframe:fullscreen { background: var(--bg); }
 }
 `;
 
+/* A deck printed from the viewer (the browser's own Print on this address): the same landscape sheet the deck
+   asks for when printed by itself, and a frame exactly as many sheets tall as there are slides. The sheet's
+   page area is 10in by 7.5in, which a 4:3 slide fills, so each slide lands on a sheet of its own. */
+const DECK_PRINT_CSS = `
+@page { size: 11in 8.5in; margin: 0.5in; }
+@media print { iframe { height: var(--pv-deck-h, calc(var(--pv-print-a, 1000) * 1px + (100vw - var(--pv-print-w, 718) * 1px) * var(--pv-print-k, 0))) !important; } }
+`;
+
 // Runs in the viewer page. Kept free of template literals so it can sit inside one.
 const VIEWER_JS = String.raw`
 (() => {
@@ -91,6 +99,12 @@ const VIEWER_JS = String.raw`
 	const STORE_IN_ADDRESS = 60000;
 	const STORE_LIMIT = 2000000;
 	let storeWarned = false;
+	let byName = false;
+	const STORE_ADDRESS_MAX = 1500000;
+	// The first version of this page seen to read large state from the frame's name (it says so when ready).
+	const namedKey = "pv-named:" + page.id;
+	let namedSince = 0;
+	try { namedSince = Number(localStorage.getItem(namedKey)) || 0; } catch {}
 	const api = async (path, body) => {
 		const response = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : undefined);
 		const data = await response.json().catch(() => ({}));
@@ -108,17 +122,22 @@ const VIEWER_JS = String.raw`
 		let data = "{}";
 		try { data = JSON.stringify(JSON.parse(localStorage.getItem(storeKey) || "{}")); } catch {}
 		// Small data rides in the address. Past that it goes in the frame's name: the browser refuses an
-		// address over about 2 MB and would show a blank page.
-		const inAddress = data.length <= STORE_IN_ADDRESS;
+		// address over about 2 MB and would show a blank page. A page published before that was possible
+		// (its file carries the runtime it was made with) cannot read the name, so it keeps the address for
+		// as much as an address safely carries, and past that opens without its state, which stays stored.
+		const capable = namedSince > 0 && version >= namedSince;
+		const encoded = data.length <= STORE_IN_ADDRESS || !capable ? encodeURIComponent(data) : "";
+		const inAddress = data.length <= STORE_IN_ADDRESS || (!capable && encoded.length <= STORE_ADDRESS_MAX);
+		byName = !inAddress;
 		if (!inAddress || frame.name) {
 			// A frame takes its name when it is made, so large data gets a frame of its own.
 			const next = frame.cloneNode(false);
 			next.removeAttribute("src");
-			next.name = inAddress ? "" : "pv-store:" + data;
+			next.name = inAddress || !capable ? "" : "pv-store:" + data;
 			frame.replaceWith(next);
 			frame = next;
 		}
-		frame.src = "/" + encodeURIComponent(page.name) + "?v=" + version + "&t=" + Date.now() + (inAddress ? "#pv-store=" + encodeURIComponent(data) : "");
+		frame.src = "/" + encodeURIComponent(page.name) + "?v=" + version + "&t=" + Date.now() + (inAddress ? "#pv-store=" + encoded : "");
 		const url = new URL(location.href);
 		if (version === live) url.searchParams.delete("v"); else url.searchParams.set("v", version);
 		history.replaceState(null, "", url);
@@ -227,6 +246,7 @@ const VIEWER_JS = String.raw`
 		const message = event.data;
 		if (message.type === "pv-ready") {
 			if (message.title) document.title = message.title;
+			if (message.named && (!namedSince || shown < namedSince)) { namedSince = shown; try { localStorage.setItem(namedKey, String(shown)); } catch {} }
 			if (place.y) send({ type: "pv-restore", y: place.y, anchor: place.anchor });
 			pins();
 			if (noting) send({ type: "pv-note-mode", on: true });
@@ -244,10 +264,19 @@ const VIEWER_JS = String.raw`
 				const pages = print.pages || [];
 				root.setProperty("--pv-pages-a4", String(Number(pages[0]) || 0));
 				root.setProperty("--pv-pages-letter", String(Number(pages[1]) || 0));
+				// A deck that says how many slides it has gets a frame of exactly that many sheets (see DECK_PRINT_CSS).
+				if (page.kind === "deck" && Number(pages[0]) > 0) root.setProperty("--pv-deck-h", "calc(" + Number(pages[0]) + " * 100vh)");
 			}
 		}
 		else if (message.type === "pv-store") {
 			// What cannot be kept is said, once per size class, instead of the page quietly forgetting it on reload.
+			// A page published before large state was handed in by name never saw the data: what it saves now would
+			// replace the larger state with a fraction of it. Keep the stored state and say how to get it back.
+			if (byName && !message.named) {
+				if (!storeWarned) say("This page was published before large saved state was supported, so it opened without its saved state (which is kept). Any new version of the page brings it back.");
+				storeWarned = true;
+				return;
+			}
 			let kept = false;
 			try { const text = JSON.stringify(message.data); if (text.length <= STORE_LIMIT) { localStorage.setItem(storeKey, text); kept = true; } } catch {}
 			if (!kept && !storeWarned) say("This page tried to save more than the viewer keeps (about 2 MB, or the browser's storage is full). What it saved before stays; the newer state is lost on reload.");
@@ -346,7 +375,7 @@ export function viewerHtml(page: ViewerPage, nonce: string): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(page.title)}</title>
 <link rel="icon" href="data:,">
-<style>${TOKEN_CSS}${VIEWER_CSS}</style>
+<style>${TOKEN_CSS}${VIEWER_CSS}${page.kind === "deck" ? DECK_PRINT_CSS : ""}</style>
 </head>
 <body>
 <iframe id="page" title="${escapeHtml(page.title)}" allow="fullscreen; clipboard-write"></iframe>

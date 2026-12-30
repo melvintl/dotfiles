@@ -144,6 +144,20 @@ export async function run(): Promise<void> {
 		}
 	}
 	check(ordinaryBad.length === 0, `${ordinary.length} ordinary graphs with replies, each in two directions, pass the check`, ordinaryBad);
+	// O3-1: small values get ticks that differ; a format that rounds them to one text is reported.
+	const fig = (spec: string) => `<p class="pv-lead"><strong>Error rate stayed under half a percent.</strong> Daily share of failed requests.</p><figure class="pv-figure" id="c"><figcaption>Share of requests that failed, by day.</figcaption></figure><script>pv.chart("#c", ${spec});</script>`;
+	const smallValues = `label: "Error rate", x: ["Mon", "Tue", "Wed", "Thu"], series: [{ name: "errors", values: [0.001, 0.002, 0.004, 0.003] }]`;
+	clean("a chart of values from 0.001 to 0.004 with the default format: no issues", await page(fig(`{ ${smallValues} }`)));
+	reports("a y.format that prints every tick as the same text", await page(fig(`{ ${smallValues}, y: { format: (v) => String(Math.round(v)) } }`)), /axis ticks repeat/, /"0", "0"/, /y\.format/);
+	// O3-6: more series than colours is said, not drawn silently.
+	reports("nine series on seven colours", await page(fig(`{ label: "Requests by region", x: ["Mon", "Tue", "Wed"], series: Array.from({ length: 9 }, (_, i) => ({ name: "region " + (i + 1), values: [10 + i * 7, 14 + i * 7, 12 + i * 7] })) }`)), /9 series and 7 colours/, /Other/);
+	// A3-2: a CDN address shown to the reader is not a dependency; the same address in a script is.
+	const shownSource = `<p class="pv-lead"><strong>Pin library versions.</strong> An address such as <code>https://cdn.jsdelivr.net/npm/chart.js</code> follows every new release.</p><p title="the id = 5 rule" aria-label="A <div> and a <table>">One.</p><p title="the id = 5 rule">Two.</p>`;
+	const shownSaved = saveVisual(dir, { title: "Shown URL", kind: "document", html: shownSource });
+	const shown = await checkVisual(shownSaved.file, undefined, { captures: "none", source: shownSource, lint: lintBody(shownSource) });
+	check(shown.status === "checked" && shown.issues.length === 0, "a CDN address inside <code>, and tag names and \"id =\" inside attribute values, are not reported", shown.issues);
+	// O3-2: a hidden table that widens the page is reported (pv.chart's own no longer does: it is clipped in a block).
+	reports("a table hidden with .pv-sr that still widens the page", await page(`<p class="pv-lead"><strong>Hidden table.</strong> It is off screen and still as wide as its text.</p><figure class="pv-figure"><svg viewBox="0 0 200 60" role="img" aria-label="Two boxes"><rect x="10" y="10" width="60" height="40" fill="none" stroke="currentColor"/><text x="20" y="35" fill="currentColor">A</text></svg><figcaption>Two boxes.</figcaption></figure><table class="pv-sr" style="left: 900px"><tr><td>${"a very long cell that cannot wrap ".repeat(12)}</td></tr></table>`), /page overflows horizontally/);
 	// A2-7, A2-8: what the browser blocks is reported in plain words with the fix, and source-level slips are issues.
 	const blocked = await page('<p>x</p><img src="shot.png" alt="a"><img src="https://example.invalid/a.png" alt="b"><link rel="stylesheet" href="https://example.invalid/a.css"><script src="https://example.invalid/a.js"></script><script>fetch("https://example.invalid/data.json").catch(() => {});</script>');
 	reports("blocked resources", blocked, /an image file is referenced but not attached.*shot\.png.*files: \[\{path/s, /a remote image is blocked.*pv-file:/s, /a stylesheet from outside the page.*<style>/s, /a script from a host that is not allowed.*libraries\.md/s, /the page tries to fetch from the network.*pv\.json/s);
@@ -211,6 +225,8 @@ export async function run(): Promise<void> {
 	clean("and that page has no issues", chartjs);
 	const sequence = await run1(body(join(HERE, "fixtures", "agent", "p4-flow.html")));
 	check(sequence.result.selfContained === true && sequence.result.notes.some((note) => /Mermaid loads from the CDN.*saved at publish/.test(note)) && readFileSync(sequence.file, "utf8").includes('"mermaid":{"'), "a Mermaid page keeps a saved drawing for when the CDN cannot be reached, and the report says so", sequence.result.notes);
+	// O3-7: a note over two lifelines and an activation bar are Mermaid's own furniture, not a line through a box.
+	clean("a Mermaid sequence diagram with a note and an activation: no issues", await run1(body(join(HERE, "fixtures", "output", "sequence-note.html"))));
 	const three = await page(`<canvas id="c" width="300" height="150" aria-label="cube" role="img"></canvas><script type="module">import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js"; document.getElementById("c").dataset.ok = String(Boolean(THREE.Scene));</script>`, "app");
 	check(three.result.selfContained === false && three.result.notes.some((note) => /needs the network when viewed.*three/.test(note)), "a page that imports a module from the CDN is reported as needing the network", three.result.notes);
 

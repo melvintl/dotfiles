@@ -96,7 +96,8 @@
 		try { stored = JSON.parse(local()?.getItem(`pv:${id}`) ?? "null") ?? stored; } catch {}
 	}
 	const persist = () => {
-		if (framed) parent.postMessage({ type: "pv-store", page: id, data: stored }, "*");
+		// "named" tells the viewer this page can take large data by the frame's name (pages published earlier cannot).
+		if (framed) parent.postMessage({ type: "pv-store", page: id, data: stored, named: true }, "*");
 		else try { local()?.setItem(`pv:${id}`, JSON.stringify(stored)); } catch {}
 	};
 	const store = {
@@ -286,6 +287,8 @@
 				document.body.style.cssText = bodyBefore;
 				return count;
 			});
+			// A deck prints one slide a sheet, on landscape paper the viewer asks for (viewer.ts).
+			if (kind === "deck") pages.push(...[0, 1].map(() => Math.max(1, document.querySelectorAll("main .pv-slide").length)));
 			delete root.dataset.pvPrint;
 			root.style.cssText = before;
 			try { pv.__chartsFor?.(false); } catch {}
@@ -414,7 +417,11 @@
 			const starts = blocks.findIndex((el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.top < innerHeight * 0.7; });
 			const index = starts >= 0 ? starts : blocks.findIndex((el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom > 4; });
 			if (index < 0 || y < 4) return { y };
-			return { y, anchor: { sign: sign(blocks[index]), index, offset: Math.round(blocks[index].getBoundingClientRect().top) } };
+			const mark = (i) => ({ sign: sign(blocks[i]), index: i, offset: Math.round(blocks[i].getBoundingClientRect().top) });
+			// The blocks that follow are kept too: if the one being read is reworded, the place is found by its neighbours.
+			const next = [];
+			for (let i = index + 1; i < blocks.length && next.length < 4; i++) if (blocks[i].getBoundingClientRect().height > 0) next.push(mark(i));
+			return { y, anchor: { ...mark(index), next } };
 		};
 		let wanted;
 		let userMoved = false;
@@ -425,12 +432,18 @@
 			const blocks = [...document.querySelectorAll(BLOCKS)];
 			const anchor = wanted.anchor;
 			let el;
-			if (anchor) {
-				const same = blocks.map((block, i) => [block, i]).filter(([block]) => sign(block) === anchor.sign);
+			let offset = 0;
+			// The block that was being read, else the nearest following block that is still there. With none of
+			// them left, the old distance from the top is the best guess: a block that merely has the same
+			// position in the page is something else once content was added above.
+			for (const mark of anchor ? [anchor, ...(Array.isArray(anchor.next) ? anchor.next : [])] : []) {
+				const same = blocks.map((block, i) => [block, i]).filter(([block]) => sign(block) === mark.sign);
 				// The same words may occur twice: take the one nearest to where it was.
-				el = same.sort((a, b) => Math.abs(a[1] - anchor.index) - Math.abs(b[1] - anchor.index))[0]?.[0] ?? blocks[anchor.index];
+				el = same.sort((a, b) => Math.abs(a[1] - mark.index) - Math.abs(b[1] - mark.index))[0]?.[0];
+				offset = mark.offset;
+				if (el) break;
 			}
-			if (el) view.scrollTo(0, view.scrollTop + el.getBoundingClientRect().top - anchor.offset);
+			if (el) view.scrollTo(0, view.scrollTop + el.getBoundingClientRect().top - offset);
 			else view.scrollTo(0, Number(wanted.y) || 0);
 		};
 		const restorePlace = (message) => {
@@ -454,7 +467,7 @@
 		addEventListener("keydown", (event) => {
 			if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "p") { event.preventDefault(); window.print(); }
 		});
-		const ready = () => { height(); post({ type: "pv-ready", title: document.title, kind, height: document.documentElement.scrollHeight }); };
+		const ready = () => { height(); post({ type: "pv-ready", named: true, title: document.title, kind, height: document.documentElement.scrollHeight }); };
 		if (document.readyState === "complete") ready();
 		else addEventListener("load", ready, { once: true });
 		if (window.ResizeObserver) new ResizeObserver(() => { applyPlace(); heightSoon(); drawPins(); }).observe(document.body);

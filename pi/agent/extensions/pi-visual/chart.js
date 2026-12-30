@@ -73,18 +73,28 @@
 	function draw(host, spec) {
 		const type = spec.type ?? "line";
 		const yAxis = spec.y ?? {};
-		const format = yAxis.format ?? ((v) => `${new Intl.NumberFormat("en", { maximumFractionDigits: 2 }).format(v)}${yAxis.unit ?? ""}`);
+		// Decimals follow the axis step (set below, once the scale is known): values of 0.001 to 0.004 are not all "0".
+		let digits = 2;
+		const format = yAxis.format ?? ((v) => `${new Intl.NumberFormat("en", { maximumFractionDigits: digits }).format(v)}${yAxis.unit ?? ""}`);
 		// Automatic colours skip the ones a series asked for by name, so no two series share a colour by accident.
 		const named = new Set(spec.series.map((s) => s.color).filter(Boolean));
 		const free = COLORS.filter((color) => !named.has(color));
 		let nextFree = 0;
-		const series = spec.series.map((s) => ({ ...s, color: `var(--${s.color ?? (free.length ? free[nextFree++ % free.length] : COLORS[nextFree++ % COLORS.length])})` }));
+		const series = spec.series.map((s) => {
+			const turn = nextFree;
+			const color = `var(--${s.color ?? (free.length ? free[nextFree++ % free.length] : COLORS[nextFree++ % COLORS.length])})`;
+			// Past the last free colour they repeat: lines of the second round are dashed, so two lines never look the same.
+			return { ...s, color, dashed: s.dashed ?? (!s.color && turn >= Math.max(free.length, 1)) };
+		});
+		if (spec.series.length > COLORS.length) console.error(`pv.chart: ${spec.series.length} series and ${COLORS.length} colours, so colours repeat${type === "line" ? " (the repeats are drawn dashed)" : ""} and the reader cannot tell every series apart. Show the few that matter and sum the rest as "Other", or draw one small chart per series.`);
 		const valueMarks = (spec.marks ?? []).filter((m) => Number.isFinite(m.y));
 		const eventMarks = (spec.marks ?? []).filter((m) => m.x !== undefined);
 		const all = series.flatMap((s) => s.values.filter((v) => v !== null)).concat(valueMarks.map((m) => m.y));
 		const low = yAxis.min ?? Math.min(0, ...all);
 		const high = yAxis.max ?? Math.max(...all);
 		const scale = ticks(low, high === low ? low + 1 : high);
+		// One decimal more than the step needs, so a value between two ticks does not read as the tick.
+		digits = Math.min(12, Math.max(2, Math.ceil(-Math.log10(scale.step) - 1e-9) + 1));
 		let min = Math.min(low, scale.values[0]);
 		const max = Math.max(high, scale.values.at(-1) + (scale.values.at(-1) < high ? scale.step : 0));
 		if (scale.values.at(-1) < max) scale.values.push(scale.values.at(-1) + scale.step);
@@ -111,17 +121,32 @@
 		};
 		const endLabels = type === "line" ? Math.max(...series.map((s) => measure(endName(s.name), "600 14px"))) + 16 : 12;
 		const left = Math.max(...scale.values.map((v) => measure(format(v)))) + 16;
-		const top = yAxis.label || eventMarks.some((m) => m.label) ? 34 : 16;
-		const plot = { x: left, y: top, w: width - left - endLabels, h: height - top - 40 };
-		const svg = el("svg", { class: "pv-chart", viewBox: `0 0 ${width} ${height}`, width, height, role: "img", "aria-label": spec.label ?? series.map((s) => s.name).join(", "), "data-pv-chart-part": "" });
-		const Y = (v) => plot.y + plot.h - ((v - min) / (max - min)) * plot.h;
+		const plot = { x: left, y: 0, w: width - left - endLabels, h: 0 };
 		const band = plot.w / spec.x.length;
 		const X = (i) => (type === "line" ? plot.x + (spec.x.length === 1 ? plot.w / 2 : (i / (spec.x.length - 1)) * plot.w) : plot.x + band * (i + 0.5));
+		// Event names sit above the plot. Two that would print over each other take separate rows.
+		const rows = [];
+		const events = eventMarks.map((mark) => {
+			const x = X(spec.x.indexOf(mark.x));
+			if (!mark.label) return { mark, x, row: 0 };
+			const w = measure(mark.label, "600 14px");
+			const right = x + w + 6 > plot.x + plot.w;
+			const from = right ? Math.max(x, w) - w : x;
+			let row = rows.findIndex((taken) => taken.every(([a, b]) => from > b + 10 || from + w < a - 10));
+			if (row < 0) row = rows.push([]) - 1;
+			rows[row].push([from, from + w]);
+			return { mark, x, w, right, row };
+		});
+		const top = (yAxis.label || rows.length ? 34 : 16) + Math.max(0, rows.length - 1) * 20;
+		plot.y = top;
+		plot.h = height - top - 40;
+		const svg = el("svg", { class: "pv-chart", viewBox: `0 0 ${width} ${height}`, width, height, role: "img", "aria-label": spec.label ?? series.map((s) => s.name).join(", "), "data-pv-chart-part": "" });
+		const Y = (v) => plot.y + plot.h - ((v - min) / (max - min)) * plot.h;
 
 		if (yAxis.label) el("text", { class: "pv-chart-tick", x: 0, y: eventMarks.some((m) => m.label) && plot.x < measure(yAxis.label) + 12 ? 12 : 16 }, svg).textContent = yAxis.label;
 		for (const v of scale.values) {
 			el("line", { class: "pv-chart-grid", x1: plot.x, x2: plot.x + plot.w, y1: Y(v), y2: Y(v) }, svg);
-			el("text", { class: "pv-chart-tick", x: plot.x - 10, y: Y(v) + 5, "text-anchor": "end" }, svg).textContent = format(v);
+			el("text", { class: "pv-chart-tick", "data-pv-axis": "value", x: plot.x - 10, y: Y(v) + 5, "text-anchor": "end" }, svg).textContent = format(v);
 		}
 		el("line", { class: "pv-chart-axis", x1: plot.x, x2: plot.x + plot.w, y1: Y(Math.max(min, 0)), y2: Y(Math.max(min, 0)) }, svg);
 		// As many x labels as fit without touching; always the first and the last.
@@ -155,13 +180,11 @@
 			el("text", { class: "pv-chart-label", x: plot.x + 8, y: above || crowded(at + 2, at + 24) ? at - 8 : at + 19 }, svg).textContent = mark.label;
 		}
 		// An event on the x axis: a vertical rule with its name above the plot.
-		for (const mark of eventMarks) {
-			const x = X(spec.x.indexOf(mark.x));
-			el("line", { class: "pv-chart-mark", x1: x, x2: x, y1: plot.y, y2: plot.y + plot.h }, svg);
+		for (const { mark, x, w, right, row } of events) {
+			// The rule rises to its own name, so a name in an upper row is still tied to its line.
+			el("line", { class: "pv-chart-mark", x1: x, x2: x, y1: mark.label ? plot.y - row * 20 : plot.y, y2: plot.y + plot.h }, svg);
 			if (!mark.label) continue;
-			const w = measure(mark.label, "600 14px");
-			const right = x + w + 6 > plot.x + plot.w;
-			el("text", { class: "pv-chart-label", x: right ? Math.max(x, w) : x, y: plot.y - 8, "text-anchor": right ? "end" : "start" }, svg).textContent = mark.label;
+			el("text", { class: "pv-chart-label", x: right ? Math.max(x, w) : x + (row ? 6 : 0), y: plot.y - 8 - row * 20, "text-anchor": right ? "end" : "start" }, svg).textContent = mark.label;
 		}
 
 		if (type === "line") {
@@ -194,12 +217,14 @@
 			const gap = Math.min(band * 0.25, 28);
 			const bar = (band - gap) / series.length;
 			const base = Y(Math.max(min, 0));
+			// Values are printed on every bar or on none: a value on some bars only reads as if the others had none. The table has them all.
+			const valued = series.every((s) => s.values.every((v) => v === null || measure(format(v)) + 4 <= bar));
 			series.forEach((s, k) => s.values.forEach((v, i) => {
 				if (v === null) return;
 				const x = plot.x + band * i + gap / 2 + bar * k;
 				const y = Math.min(Y(v), base);
 				el("rect", { x: x + 1, y, width: Math.max(1, bar - 2), height: Math.max(1, Math.abs(Y(v) - base)), rx: 2, fill: s.color }, svg).append(Object.assign(document.createElementNS(NS, "title"), { textContent: `${s.name}, ${spec.x[i]}: ${format(v)}` }));
-				if (measure(format(v)) + 4 <= bar) el("text", { class: "pv-chart-value", x: x + bar / 2, y: (v >= 0 ? y : y + Math.abs(Y(v) - base)) + (v >= 0 ? -6 : 18), "text-anchor": "middle" }, svg).textContent = format(v);
+				if (valued) el("text", { class: "pv-chart-value", x: x + bar / 2, y: (v >= 0 ? y : y + Math.abs(Y(v) - base)) + (v >= 0 ? -6 : 18), "text-anchor": "middle" }, svg).textContent = format(v);
 			}));
 		}
 		host.querySelector("figcaption") ? host.querySelector("figcaption").before(svg) : host.append(svg);
@@ -278,9 +303,12 @@
 
 	/** The same numbers as a table, off screen, for a reader who cannot see the drawing. */
 	function table(host, spec, series, format) {
-		const out = document.createElement("table");
-		out.className = "pv-sr";
-		out.dataset.pvChartPart = "";
+		// The table sits in a block that is clipped to one pixel: a table itself takes the width of its text
+		// whatever width it is given, and would widen the page from off screen.
+		const hidden = document.createElement("div");
+		hidden.className = "pv-sr";
+		hidden.dataset.pvChartPart = "";
+		const out = hidden.appendChild(document.createElement("table"));
 		const head = out.createTHead().insertRow();
 		head.append(Object.assign(document.createElement("th"), { textContent: "" }), ...series.map((s) => Object.assign(document.createElement("th"), { textContent: s.name })));
 		const body = out.createTBody();
@@ -288,7 +316,7 @@
 			const row = body.insertRow();
 			row.append(Object.assign(document.createElement("th"), { textContent: label }), ...series.map((s) => Object.assign(document.createElement("td"), { textContent: s.values[i] === null ? "" : format(s.values[i]) })));
 		});
-		host.append(out);
+		host.append(hidden);
 	}
 
 	/** Every chart on the page, to draw again for paper. */

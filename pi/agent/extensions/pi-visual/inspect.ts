@@ -38,7 +38,7 @@ export function inspectPage() {
 	let widest: Element | undefined;
 	let reach = width + 2;
 	for (const el of document.body.querySelectorAll("*")) {
-		if ((el.closest("svg") && el.tagName.toLowerCase() !== "svg") || el.closest(".pv-sr, #pv-pins")) continue;
+		if ((el.closest("svg") && el.tagName.toLowerCase() !== "svg") || el.closest("#pv-pins")) continue;
 		const rect = el.getBoundingClientRect();
 		if (rect.right <= reach || !rect.width || !rect.height) continue;
 		const style = getComputedStyle(el);
@@ -96,6 +96,12 @@ export function inspectPage() {
 				if (x > 2 && y > Math.min(a.height, b.height) * .4) found.push([2, "labels overlap", `"${name(labels[i])}" / "${name(labels[j])}"`]);
 			}
 		}
+	}
+	// Two ticks of one value axis with the same text: the format shows fewer decimals than the step between them.
+	for (const chart of document.querySelectorAll("svg.pv-chart")) {
+		const texts = [...chart.querySelectorAll('[data-pv-axis="value"]')].map((tick) => (tick.textContent ?? "").trim());
+		const twice = [...new Set(texts.filter((text, i) => texts.indexOf(text) !== i))];
+		if (twice.length) found.push([2, "axis ticks repeat", `${texts.length} ticks read ${texts.map((text) => `"${text}"`).join(", ")} on the chart "${(chart.getAttribute("aria-label") ?? "").slice(0, 40)}"`, "the y format rounds away the difference between ticks: return more decimals from y.format, or scale the values and say so in y.unit (ms instead of s)"]);
 	}
 	// Mermaid uses HTML labels unless htmlLabels:false. Surface clipping there too.
 	for (const label of document.querySelectorAll(".mermaid foreignObject")) {
@@ -244,7 +250,7 @@ export function inspectLegibility() {
 	let clipped = 0;
 	for (const el of document.body.querySelectorAll("*")) {
 		if (clipped >= 12) break;
-		if (el.closest("svg, .pv-sr, #pv-pins") || !(el instanceof HTMLElement) || el === document.body) continue;
+		if (el.closest("svg, #pv-pins") || !(el instanceof HTMLElement) || el === document.body) continue;
 		const style = getComputedStyle(el);
 		const cutsX = style.overflowX === "hidden" || style.overflowX === "clip";
 		const cutsY = style.overflowY === "hidden" || style.overflowY === "clip";

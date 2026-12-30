@@ -375,11 +375,16 @@ const globMatches = (pattern: string, path: string, home: string) => {
  */
 export function refuseSecretPath(path: string, rules = pathPolicy()): void {
 	const given = resolve(path);
-	let real = given;
-	try { real = realpathSync(given); } catch {}
+	// The spelling on disk: on a disk that ignores case, ~/.SSH/id_x is ~/.ssh/id_x and must be judged as that.
+	const onDisk = (at: string): string => {
+		try { return realpathSync.native(at); } catch {}
+		// Not there (yet): the nearest directory that is, plus the rest as given.
+		const up = dirname(at);
+		return up === at ? at : join(onDisk(up), basename(at));
+	};
+	const real = onDisk(given);
 	const home = homedir();
-	let homeReal = home;
-	try { homeReal = realpathSync(home); } catch {}
+	const homeReal = onDisk(home);
 	const refuse = () => { throw new Error(`${path} looks like a credential or private file (the permission policy denies reading it), so it cannot go into a page`); };
 	for (const candidate of new Set([given, real])) {
 		// As the policy sees it: under the home directory whichever way that is spelled.
@@ -466,9 +471,10 @@ function inlineFiles(dir: string, id: string, body: string, files: AttachedFile[
 // A superseded version is kept as its rendered file with the attached files' contents taken out
 // (each replaced by a short mark naming the stored copy), so ten versions of a page with a 5 MB
 // CSV do not hold ten copies of it. readVersion() puts them back.
-const BLOB_MARK = /@@pv-blob:([0-9a-f]{16}):(json|b64)@@/g;
+// Text that only looks like a mark (a page that writes "@@pv-blob:…" itself) is set apart first, and put back on reading.
+const BLOB_WORD = "@@pv-blob";
 function deflate(dir: string, id: string, html: string, files: AttachedFile[]): string {
-	let out = html;
+	let out = html.split(BLOB_WORD).join(`${BLOB_WORD}@`);
 	for (const file of files) {
 		if (!file.sha || file.bytes < 512) continue;
 		const bytes = fileBytes(dir, id, file);
@@ -478,8 +484,10 @@ function deflate(dir: string, id: string, html: string, files: AttachedFile[]): 
 	return out;
 }
 function inflate(dir: string, id: string, html: string): string {
-	if (!html.includes("@@pv-blob:")) return html;
-	return html.replace(BLOB_MARK, (mark, sha: string, form: string) => {
+	if (!html.includes(BLOB_WORD)) return html;
+	// One pass, so text put back from a file is never itself read as a mark.
+	return html.replace(/@@pv-blob(?:@|:([0-9a-f]{16}):(json|b64)@@)/g, (mark, sha: string | undefined, form: string) => {
+		if (!sha) return BLOB_WORD;
 		try {
 			const bytes = readFileSync(blobFile(dir, id, sha));
 			return form === "json" ? jsonForScript(bytes.toString("utf8")) : bytes.toString("base64");
@@ -656,6 +664,13 @@ function commit(dir: string, meta: PageMeta, draft: Draft, files: AttachedFile[]
 	// Old rendered versions are pruned; their sources stay.
 	for (const old of meta.versions.slice(0, -KEPT_RENDERED_VERSIONS - 1)) rmSync(join(pageDir(dir, id), `v${old.n}.html`), { force: true });
 	writeMeta(dir, meta);
+	// Stored copies of attached files go the same way: kept while one of those versions (or the live one) uses
+	// them, so a file replaced thirty times does not stay thirty times.
+	try {
+		const used = new Set<string>((meta.files ?? []).map((file) => file.sha ?? ""));
+		for (const kept of meta.versions.slice(-KEPT_RENDERED_VERSIONS - 1)) for (const sha of Object.values(kept.files ?? {})) used.add(sha);
+		for (const name of readdirSync(join(pageDir(dir, id), "blobs"))) if (!used.has(name)) rmSync(join(pageDir(dir, id), "blobs", name), { force: true });
+	} catch {}
 	return { id, name: `${id}.html`, file: live, version: meta.version, created: meta.version === 1, meta };
 }
 
@@ -692,7 +707,13 @@ function filesOfVersion(dir: string, id: string, meta: PageMeta, version: number
 	const entry = meta.versions.find((item) => item.n === version);
 	if (!entry) throw new Error(`page ${id} has no version ${version}; it has versions ${meta.versions.map((item) => item.n).join(", ")}`);
 	if (version === meta.version) return meta.files ?? [];
-	return Object.entries(entry.files ?? {}).map(([as, sha]) => ({ as, sha, bytes: statSync(blobFile(dir, id, sha)).size, mime: MIME[extname(as).toLowerCase()] ?? "application/octet-stream" }));
+	return Object.entries(entry.files ?? {}).map(([as, sha]) => {
+		let bytes: number;
+		try { bytes = statSync(blobFile(dir, id, sha)).size; } catch {
+			throw new Error(`version ${version} of page ${id} used the file "${as}", and its stored copy is gone: copies are kept for the newest ${KEPT_RENDERED_VERSIONS + 1} versions. Restore that version's text with read_ui (version: ${version}) and edit_ui, attaching the file again with files`);
+		}
+		return { as, sha, bytes, mime: MIME[extname(as).toLowerCase()] ?? "application/octet-stream" };
+	});
 }
 
 /**
@@ -891,31 +912,83 @@ export function restoreDeleted(dir: string, ref: string): { id: string; title: s
 	return { id: item.id, title: item.title };
 }
 
+export interface SourceTag { name: string; closing: boolean; attrs: Map<string, string>; start: number; end: number }
+
+/**
+ * The tags of a page source, read the way a browser's tokenizer does: a "<" inside a quoted
+ * attribute value, or text such as `id = 5` inside one, is not a tag or an attribute. Text in
+ * scripts, styles and comments is skipped. Offsets are into `html`.
+ */
+export function tagsOf(html: string): SourceTag[] {
+	let markup = html;
+	try { markup = maskRawText(html); } catch {}
+	const tags: SourceTag[] = [];
+	const open = /<(\/?)([a-zA-Z][^\s/>]*)/g;
+	const attr = /\s*(?:\/(?!>)\s*)*([^\s"'<>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/y;
+	for (let match = open.exec(markup); match; match = open.exec(markup)) {
+		const tag: SourceTag = { name: match[2].toLowerCase(), closing: match[1] === "/", attrs: new Map(), start: match.index, end: markup.length };
+		let at = open.lastIndex;
+		for (;;) {
+			const rest = /\s*\/?>/y;
+			rest.lastIndex = at;
+			const close = rest.exec(markup);
+			if (close) { tag.end = at + close[0].length; break; }
+			attr.lastIndex = at;
+			const found = attr.exec(markup);
+			if (!found || found[0].length === 0) { const gt = markup.indexOf(">", at); tag.end = gt < 0 ? markup.length : gt + 1; break; }
+			if (!tag.attrs.has(found[1].toLowerCase())) tag.attrs.set(found[1].toLowerCase(), found[2] ?? found[3] ?? found[4] ?? "");
+			at += found[0].length;
+		}
+		tags.push(tag);
+		open.lastIndex = tag.end;
+	}
+	return tags;
+}
+
 /**
  * Markup slips the browser forgives and the reader then sees as a broken layout: ids used twice and
  * block elements opened more often than closed. Returned as check issues; the page is still saved.
  */
 export function lintBody(html: string): string[] {
-	let markup = html;
-	try { markup = maskRawText(html); } catch { return []; }
+	try { maskRawText(html); } catch { return []; }
+	const tags = tagsOf(html);
 	const out: string[] = [];
 	const ids = new Map<string, number>();
-	for (const match of markup.matchAll(/<[a-z][^>]*?\sid\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
-		const id = match[1] ?? match[2] ?? match[3];
+	for (const tag of tags) {
+		const id = tag.closing ? undefined : tag.attrs.get("id");
 		if (id) ids.set(id, (ids.get(id) ?? 0) + 1);
 	}
 	const twice = [...ids].filter(([, n]) => n > 1).map(([id, n]) => `"${id}" ×${n}`);
 	if (twice.length) out.push(`${twice.length === 1 ? "an id is" : "ids are"} used more than once: ${twice.slice(0, 5).join(", ")}${twice.length > 5 ? ", …" : ""}. Fix: make each id unique; getElementById, label for= and #links reach only the first`);
-	for (const tag of ["div", "section", "figure", "table", "ul", "ol", "details", "article", "aside", "nav", "form", "fieldset"]) {
-		const open = (markup.match(new RegExp(`<${tag}(?=[\\s/>])`, "gi")) ?? []).length;
-		const close = (markup.match(new RegExp(`</${tag}\\s*>`, "gi")) ?? []).length;
+	for (const name of ["div", "section", "figure", "table", "ul", "ol", "details", "article", "aside", "nav", "form", "fieldset"]) {
+		const open = tags.filter((tag) => tag.name === name && !tag.closing).length;
+		const close = tags.filter((tag) => tag.name === name && tag.closing).length;
 		if (open !== close) {
 			out.push(open > close
-				? `${open - close} <${tag}> ${open - close === 1 ? "is" : "are"} never closed (${open} opened, ${close} closed). Fix: add the missing </${tag}>; everything after it is being drawn inside it`
-				: `${close - open} </${tag}> ${close - open === 1 ? "has" : "have"} no opening tag (${open} opened, ${close} closed). Fix: remove the stray </${tag}> or add the missing <${tag}>`);
+				? `${open - close} <${name}> ${open - close === 1 ? "is" : "are"} never closed (${open} opened, ${close} closed). Fix: add the missing </${name}>; everything after it is being drawn inside it`
+				: `${close - open} </${name}> ${close - open === 1 ? "has" : "have"} no opening tag (${open} opened, ${close} closed). Fix: remove the stray </${name}> or add the missing <${name}>`);
 		}
 	}
 	return out;
+}
+
+/**
+ * The parts of a page source a browser would load something from: the values of src, href and
+ * data attributes, and the text of scripts and styles. A URL shown to the reader (in a
+ * paragraph or a <code>) is not among them.
+ */
+export function loadingText(html: string): string {
+	const tags = tagsOf(html);
+	const parts: string[] = [];
+	tags.forEach((tag, i) => {
+		if (tag.closing) return;
+		for (const name of ["src", "href", "data", "srcset", "poster"]) if (tag.attrs.has(name)) parts.push(tag.attrs.get(name)!);
+		if (tag.name === "script" || tag.name === "style") {
+			const close = tags.slice(i + 1).find((next) => next.closing && next.name === tag.name);
+			parts.push(html.slice(tag.end, close ? close.start : html.length));
+		}
+	});
+	return parts.join("\n");
 }
 
 /** Record what the browser check found, for the index and for list_ui. */
