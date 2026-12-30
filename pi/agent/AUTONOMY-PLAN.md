@@ -294,3 +294,21 @@ Config lives in `~/myprojects/dotfiles/pi/agent/` and is symlinked into
   Left on `ask`: `for` loops, `rm`, inline `bash -c`/`zsh -c` code, repo
   scripts and `env`-prefixed commands. Not changed: the `path_write` deny on
   `~/.pi/agent/sessions/*`, which blocked 13 scout report writes that week.
+- 2026-12-30: corrected four rules from the batch above after two independent
+  verifications. `git worktree prune --dry-run*` also matched
+  `git worktree prune --dry-run --no-dry-run`, which really prunes; replaced
+  with three exact rules (`--dry-run`, `--dry-run --verbose`, `--dry-run -v`).
+  Bare `mktemp -d` removed: with no template macOS `mktemp` ignores `TMPDIR`
+  and uses `/var/folders/...`, which the sandbox does not let it write, so
+  the command only failed; `APPEND_SYSTEM.md` again recommends just
+  `mktemp -d /tmp/<name>.XXXX`. `aven *` also allowed `delete`,
+  `bulk-update`, `update`, `import`, `config`, `sync`, `server` and more;
+  replaced with per-subcommand rules for `search`, `list`, `show`, `context`,
+  `prime`, `note-show`, `add`, `note`, `edit` and `text`. Everything else,
+  including a global option before the subcommand (`aven --workspace w ...`),
+  falls back to ask. `sysctl -n *` removed: it matched write forms
+  (`sysctl -n name=value`, `sysctl -n -f file`) and `sysctl` fails inside the
+  sandbox anyway. Known limit, not fixed here: rules match the command text
+  as typed, so a quoted flag bypasses flag-based rules.
+  `git hash-object "-w" f` is allowed and writes one unreferenced blob;
+  `rm "-rf" x` asks instead of being denied.
