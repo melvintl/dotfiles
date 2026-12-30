@@ -267,6 +267,70 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(verbose.splitlines()[-1], lines[-1].split(" (make")[0])
         self.assertGreater(counts["missing"], 0)
 
+    def agent_skills(self, script):
+        repo = self.base / "agent-skills"
+        (repo / "bin").mkdir(parents=True, exist_ok=True)
+        (repo / "bin/link.sh").write_text(script)
+        self.env["AGENT_SKILLS_DIR"] = str(repo)
+        for verbose in (True, False):
+            self.env.pop("VERBOSE", None)
+            if verbose:
+                self.env["VERBOSE"] = "1"
+            lines = self.doctor().splitlines()
+            section = lines[lines.index("==> agent skills") + 1:lines.index("==> tools")]
+            yield verbose, section, lines[-1]
+
+    def test_agent_skills_report_is_counted(self):
+        script = (
+            "printf '%s\\n' 'ok             claude  claims' 'ok             pi      tldr' "
+            "'not linked     pi      example problem(s)' 'blocked        claude  notes (not a link)' "
+            "'  relink by hand: notes' '' 'note: bin is not on PATH' "
+            "\"2 problem(s); run 'make link' to fix them\"\nexit 1\n"
+        )
+        shown = [
+            "not linked     pi      example problem(s)",
+            "blocked        claude  notes (not a link)",
+            "  relink by hand: notes",
+            "note: bin is not on PATH",
+            "2 problem(s); run 'make link' to fix them",
+        ]
+        totals = set()
+        for verbose, section, total in self.agent_skills(script):
+            with self.subTest(verbose=verbose):
+                if verbose:
+                    self.assertEqual(section, [
+                        "ok             claude  claims", "ok             pi      tldr", *shown])
+                else:
+                    self.assertEqual(section, [*shown, "    2 ok"])
+                totals.add(total.split(" (make")[0])
+        self.assertEqual(len(totals), 1)
+        # Baseline with no agent-skills repo: one warning, and two fewer ok.
+        self.env["AGENT_SKILLS_DIR"] = str(self.base / "no-agent-skills")
+        self.env["VERBOSE"] = "1"
+        base = [int(n) for n in self.doctor().splitlines()[-1].split() if n.isdigit()]
+        got = [int(n) for n in totals.pop().split() if n.isdigit()]
+        self.assertEqual(got, [base[0] + 2, base[1] - 1 + 2, base[2], base[3]])
+
+    def test_agent_skills_clean_report(self):
+        script = "echo 'ok             claude  claims'\necho '0 problem(s)'\n"
+        for verbose, section, _ in self.agent_skills(script):
+            with self.subTest(verbose=verbose):
+                self.assertEqual(section, ["ok             claude  claims", "0 problem(s)"]
+                                 if verbose else ["    1 ok"])
+
+    def test_agent_skills_unfinished_report_warns(self):
+        for script, rows, code in (
+            ("exit 7\n", [], 7),
+            ("printf '%s' 'blocked pi claims'\nexit 1\n", ["blocked pi claims"], 1),
+            ("echo 'ok claude claims'\n", [], 0),
+        ):
+            for verbose, section, _ in self.agent_skills(script):
+                with self.subTest(script=script, verbose=verbose):
+                    warning = (f"warn: agent-skills report did not finish (exit {code}); "
+                               f"run 'make doctor' in {self.base}/agent-skills")
+                    self.assertEqual([line for line in section if not line.startswith(("ok ", "    "))],
+                                     [*rows, warning])
+
     def test_existing_link_and_copy_diagnostics(self):
         (self.home / ".bashrc").symlink_to(ROOT / ".bashrc")
         (self.home / ".gitconfig").write_text("local config\n")

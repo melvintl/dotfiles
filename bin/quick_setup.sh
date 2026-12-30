@@ -356,11 +356,23 @@ file_status() {
   fi
 }
 
-# The agent-skills repo prints its own report: "ok <agent> <skill>" lines,
-# problem lines, notes, then "<n> problem(s)". Fold it into the same counts.
+# The agent-skills repo prints its own report: one row per skill ("ok <agent>
+# <skill>" or a problem status), indented continuation lines and "note:" lines
+# that are passed through uncounted, then a footer "<n> problem(s)...". Fold it
+# into the same counts. Its problem rows keep their own format, so they are
+# listed as printed rather than as "warn:" lines. A report without the footer
+# did not finish, which is itself a warning.
 agent_skills_status() {
-  local line
+  local output line code=0 finished=0
+  output=$(bash "$AGENT_SKILLS/bin/link.sh" --doctor) || code=$?
   while IFS= read -r line; do
+    if [[ "$line" =~ ^[0-9]+\ problem\(s\) ]]; then
+      finished=1
+      if ((VERBOSE)) || [[ "$line" != "0 problem(s)"* ]]; then
+        printf '%s\n' "$line"
+      fi
+      continue
+    fi
     case "$line" in
       ok\ *)
         DOC_OK=$((DOC_OK + 1)) SECTION_OK=$((SECTION_OK + 1))
@@ -368,18 +380,17 @@ agent_skills_status() {
           printf '%s\n' "$line"
         fi
         ;;
-      "0 problem(s)"*)
-        if ((VERBOSE)); then
-          printf '%s\n' "$line"
-        fi
-        ;;
-      *" problem(s)"* | note:* | " "*) printf '%s\n' "$line" ;;
+      "") ;;
+      note:* | " "*) printf '%s\n' "$line" ;;
       *)
         DOC_WARN=$((DOC_WARN + 1))
         printf '%s\n' "$line"
         ;;
     esac
-  done < <(bash "$AGENT_SKILLS/bin/link.sh" --doctor || true)
+  done <<<"$output"
+  if ((!finished)); then
+    report warn "agent-skills report did not finish (exit $code); run 'make doctor' in $AGENT_SKILLS"
+  fi
 }
 
 # The ~ in these messages is display text, not a path to expand.

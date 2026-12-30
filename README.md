@@ -88,6 +88,11 @@ It lists only what needs action: `warn` and `missing` lines. Checks that pass
 Terraform tooling) are counted per section, and the last line totals every
 check. `make doctor VERBOSE=1` lists them all.
 
+The agent-skills section is that repo's own report, so its problem rows, notes
+and problem count are listed as it prints them (`not linked  pi  tldr`, not
+`warn: ...`). Each problem row counts as a warning in the total, and so does a
+report that fails before its closing count.
+
 It keeps the link, copied-config and agent-skills diagnostics, and reports:
 
 - Neovim >= 0.12.0 and tree-sitter CLI >= 0.26.1, required by the
