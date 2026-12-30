@@ -1,0 +1,285 @@
+/**
+ * The viewer: the trusted page at /<page id> that frames one published page.
+ *
+ * The published page itself is served sandboxed (see server.ts), so it cannot
+ * reach other pages, the API or shared browser storage. Everything that needs
+ * trust lives here, outside the frame: leaving notes for the agent, switching
+ * versions, reloading when the agent publishes a new version, printing, and
+ * holding pv.store data across reloads.
+ *
+ * The frame tells the viewer what the reader pointed at (postMessage, see
+ * runtime.js); only the viewer talks to the API, so a page's own script
+ * cannot write a note the agent would read as the reader's words.
+ */
+
+import { TOKEN_CSS, escapeHtml, jsonForScript } from "./shell.ts";
+import type { PageMeta } from "./core.ts";
+
+const VIEWER_CSS = `
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: var(--bg); }
+button, select, textarea { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+button, select { padding: 5px 10px; cursor: pointer; }
+button:hover, select:hover { border-color: var(--soft); }
+button:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+button[aria-pressed="true"] { background: var(--yellow); color: var(--bg); border-color: var(--yellow); font-weight: 600; }
+a { color: var(--blue); }
+#bar { position: fixed; right: 16px; bottom: 16px; z-index: 10; display: flex; gap: 6px; align-items: center; padding: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgb(0 0 0 / .35); }
+#bar a { padding: 5px 8px; color: var(--soft); text-decoration: none; }
+#bar a:hover { color: var(--fg); }
+#count { background: var(--yellow); color: var(--bg); border-radius: 9px; padding: 0 6px; margin-left: 6px; font-weight: 700; font-size: 12px; }
+#count:empty { display: none; }
+#banner { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 11; background: var(--panel); border: 1px solid var(--blue); border-radius: 8px; padding: 6px 12px; display: flex; gap: 10px; align-items: center; box-shadow: 0 6px 24px rgb(0 0 0 / .35); }
+#banner[hidden], #panel[hidden], #composer[hidden] { display: none; }
+#panel { position: fixed; right: 16px; bottom: 68px; z-index: 10; width: min(400px, calc(100vw - 32px)); max-height: min(70vh, 640px); overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; box-shadow: 0 6px 24px rgb(0 0 0 / .35); }
+#panel h2 { font-size: 15px; margin: 0 0 4px; color: var(--strong); }
+#panel p.hint { color: var(--soft); margin: 0 0 12px; }
+#panel ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+#panel li { border: 1px solid var(--line); border-left: 3px solid var(--yellow); border-radius: 6px; padding: 8px 10px; }
+#panel li.resolved { border-left-color: var(--green); }
+#panel li .where { color: var(--soft); font-size: 12px; margin: 0 0 4px; overflow-wrap: anywhere; }
+#panel li .text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--strong); }
+#panel li .reply { margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--green); white-space: pre-wrap; overflow-wrap: anywhere; }
+#panel li .row { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; color: var(--soft); font-size: 12px; }
+#panel li button { font-size: 12px; padding: 2px 8px; }
+#composer { position: fixed; z-index: 12; width: min(360px, calc(100vw - 24px)); background: var(--bg); border: 1px solid var(--yellow); border-radius: 10px; padding: 12px; box-shadow: 0 6px 24px rgb(0 0 0 / .45); }
+#composer .where { color: var(--soft); font-size: 12px; margin: 0 0 8px; max-height: 3.2em; overflow: hidden; overflow-wrap: anywhere; }
+#composer textarea { width: 100%; min-height: 84px; padding: 8px; resize: vertical; }
+#composer .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; color: var(--soft); font-size: 12px; }
+#composer .primary { background: var(--blue); color: var(--bg); border-color: var(--blue); font-weight: 600; }
+#status { position: fixed; left: 16px; bottom: 16px; z-index: 10; color: var(--red); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+#status:empty { display: none; }
+@media print { #bar, #panel, #composer, #banner, #status { display: none; } }
+`;
+
+// Runs in the viewer page. Kept free of template literals so it can sit inside one.
+const VIEWER_JS = String.raw`
+(() => {
+	const page = JSON.parse(document.getElementById("pv-viewer-data").textContent);
+	const frame = document.getElementById("page");
+	const $ = (id) => document.getElementById(id);
+	const params = new URLSearchParams(location.search);
+	let live = page.version;
+	let shown = Number(params.get("v")) || live;
+	let notes = page.notes;
+	let scrollY = 0;
+	let noting = false;
+	let target = null;
+	const storeKey = "pv-store:" + page.id;
+	const api = async (path, body) => {
+		const response = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : undefined);
+		const data = await response.json().catch(() => ({}));
+		if (!response.ok) throw new Error(data.error || ("request failed: " + response.status));
+		return data;
+	};
+	const say = (text) => { $("status").textContent = text || ""; if (text) setTimeout(() => { if ($("status").textContent === text) $("status").textContent = ""; }, 6000); };
+	const send = (message) => frame.contentWindow?.postMessage(message, "*");
+
+	function load(version, keepScroll) {
+		shown = version;
+		if (!keepScroll) scrollY = 0;
+		// What pv.store saved travels in through the frame's name: the sandboxed page has no storage of its own.
+		let data = {};
+		try { data = JSON.parse(localStorage.getItem(storeKey) || "{}"); } catch {}
+		frame.name = JSON.stringify({ pvStore: page.id, data });
+		frame.src = "/" + encodeURIComponent(page.name) + "?v=" + version + "&t=" + Date.now();
+		const url = new URL(location.href);
+		if (version === live) url.searchParams.delete("v"); else url.searchParams.set("v", version);
+		history.replaceState(null, "", url);
+		renderVersions();
+	}
+
+	function renderVersions() {
+		const select = $("versions");
+		select.replaceChildren(...page.versions.slice().reverse().map((entry) => {
+			const option = document.createElement("option");
+			option.value = entry.n;
+			option.textContent = "v" + entry.n + (entry.n === live ? " · live" : "") + " · " + new Date(entry.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+			option.disabled = entry.n !== live && !entry.kept;
+			if (option.disabled) option.textContent += " · not kept";
+			return option;
+		}));
+		select.value = shown;
+		select.hidden = page.versions.length < 2;
+		const banner = $("banner");
+		banner.hidden = shown === live;
+		if (shown !== live) $("banner-text").textContent = "You are reading version " + shown + ". Version " + live + " is live.";
+	}
+
+	function pins() {
+		const open = notes.filter((note) => note.status === "open");
+		$("count").textContent = open.length ? String(open.length) : "";
+		send({ type: "pv-pins", pins: notes.map((note, i) => ({ id: note.id, n: i + 1, selector: note.selector, text: note.text, resolved: note.status !== "open" })).filter((pin) => pin.selector) });
+	}
+
+	function renderNotes() {
+		const list = $("notes");
+		list.replaceChildren(...notes.map((note, i) => {
+			const item = document.createElement("li");
+			item.className = note.status === "open" ? "" : "resolved";
+			item.dataset.id = note.id;
+			const where = document.createElement("p");
+			where.className = "where";
+			where.textContent = (i + 1) + " · v" + note.version + (note.heading ? " · " + note.heading : "") + (note.quote ? " · “" + note.quote.slice(0, 80) + "”" : " · whole page");
+			const text = document.createElement("p");
+			text.className = "text";
+			text.textContent = note.text;
+			item.append(where, text);
+			if (note.reply) {
+				const reply = document.createElement("p");
+				reply.className = "reply";
+				reply.textContent = note.reply;
+				item.append(reply);
+			}
+			const row = document.createElement("div");
+			row.className = "row";
+			const state = document.createElement("span");
+			state.textContent = note.status === "open" ? "Open · sent to the pi session that made this page" : "Resolved by the agent";
+			const remove = document.createElement("button");
+			remove.textContent = "Remove";
+			remove.addEventListener("click", async () => {
+				try { notes = (await api("/api/notes", { page: page.id, remove: note.id })).notes; renderNotes(); pins(); } catch (error) { say(error.message); }
+			});
+			row.append(state, remove);
+			item.append(row);
+			return item;
+		}));
+		$("empty").hidden = notes.length > 0;
+	}
+
+	function setNoting(on) {
+		noting = on;
+		$("note").setAttribute("aria-pressed", String(on));
+		$("note").firstChild.textContent = on ? "Click what you mean… (Esc cancels)" : "Add note";
+		send({ type: "pv-note-mode", on });
+	}
+
+	function compose(at) {
+		target = at;
+		const box = $("composer");
+		$("composer-where").textContent = at ? "On <" + at.tag + ">" + (at.heading ? " under “" + at.heading + "”" : "") + (at.quote ? ": “" + at.quote.slice(0, 120) + "”" : "") : "On the whole page";
+		box.hidden = false;
+		const x = at ? Math.min(Math.max(12, at.point.x + 12), innerWidth - box.offsetWidth - 12) : innerWidth - box.offsetWidth - 16;
+		const y = at ? Math.min(Math.max(12, at.point.y + 12), innerHeight - box.offsetHeight - 12) : innerHeight - box.offsetHeight - 68;
+		box.style.left = x + "px";
+		box.style.top = y + "px";
+		$("composer-text").focus();
+	}
+	function closeComposer() { $("composer").hidden = true; $("composer-text").value = ""; target = null; }
+
+	async function save() {
+		const text = $("composer-text").value.trim();
+		if (!text) return;
+		try {
+			const result = await api("/api/notes", { page: page.id, version: shown, text, selector: target?.selector, tag: target?.tag, quote: target?.quote, heading: target?.heading });
+			notes = result.notes;
+			closeComposer();
+			renderNotes();
+			pins();
+			$("panel").hidden = false;
+		} catch (error) { say(error.message); }
+	}
+
+	addEventListener("message", (event) => {
+		if (event.source !== frame.contentWindow || !event.data || typeof event.data !== "object" || event.data.page !== page.id) return;
+		const message = event.data;
+		if (message.type === "pv-ready") {
+			if (message.title) document.title = message.title;
+			if (scrollY) send({ type: "pv-restore", y: scrollY });
+			pins();
+			if (noting) send({ type: "pv-note-mode", on: true });
+		} else if (message.type === "pv-scroll") scrollY = Number(message.y) || 0;
+		else if (message.type === "pv-store") { try { const text = JSON.stringify(message.data); if (text.length <= 2000000) localStorage.setItem(storeKey, text); } catch {} }
+		else if (message.type === "pv-note-target") { setNoting(false); compose(message); }
+		else if (message.type === "pv-note-cancel") setNoting(false);
+		else if (message.type === "pv-pin") { $("panel").hidden = false; $("notes").querySelector('[data-id="' + message.id + '"]')?.scrollIntoView({ block: "nearest" }); }
+	});
+
+	$("note").addEventListener("click", () => { closeComposer(); setNoting(!noting); });
+	$("whole").addEventListener("click", () => { setNoting(false); compose(null); });
+	$("toggle").addEventListener("click", () => { $("panel").hidden = !$("panel").hidden; });
+	$("print").addEventListener("click", () => send({ type: "pv-print" }));
+	$("versions").addEventListener("change", (event) => load(Number(event.target.value)));
+	$("go-live").addEventListener("click", () => load(live));
+	$("composer-save").addEventListener("click", save);
+	$("composer-cancel").addEventListener("click", closeComposer);
+	$("composer-text").addEventListener("keydown", (event) => {
+		if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) save();
+		if (event.key === "Escape") closeComposer();
+	});
+	addEventListener("keydown", (event) => { if (event.key === "Escape") { if (noting) setNoting(false); else if (!$("composer").hidden) closeComposer(); else $("panel").hidden = true; } });
+
+	// The agent published a new version, answered a note, or deleted the page: follow it without a manual reload.
+	const events = new EventSource("/api/events?page=" + encodeURIComponent(page.id));
+	events.addEventListener("version", async (event) => {
+		const data = JSON.parse(event.data);
+		const wasLive = shown === live;
+		try { const fresh = await api("/api/page?page=" + encodeURIComponent(page.id)); page.versions = fresh.versions; page.title = fresh.title; } catch {}
+		live = data.version;
+		if (wasLive) { load(live, true); say(""); $("status").style.color = "var(--green)"; say("Updated to version " + live); }
+		else renderVersions();
+	});
+	events.addEventListener("notes", async () => {
+		try { notes = (await api("/api/page?page=" + encodeURIComponent(page.id))).notes; renderNotes(); pins(); } catch {}
+	});
+	events.addEventListener("deleted", () => { $("status").style.color = "var(--red)"; $("status").textContent = "This page was deleted. The copy on screen is the last one loaded."; events.close(); });
+
+	renderNotes();
+	load(shown);
+})();
+`;
+
+export interface ViewerPage {
+	id: string;
+	name: string;
+	title: string;
+	version: number;
+	versions: { n: number; at: string; kept: boolean }[];
+	notes: unknown[];
+}
+
+export function viewerCsp(nonce: string): string {
+	return `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; frame-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'`;
+}
+
+export function viewerHtml(page: ViewerPage, nonce: string): string {
+	return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(page.title)}</title>
+<style>${TOKEN_CSS}${VIEWER_CSS}</style>
+</head>
+<body>
+<iframe id="page" title="${escapeHtml(page.title)}" allow="fullscreen; clipboard-write"></iframe>
+<div id="banner" hidden><span id="banner-text"></span><button id="go-live">Show the live version</button></div>
+<section id="panel" hidden aria-label="Notes for the agent">
+<h2>Notes for the agent</h2>
+<p class="hint">A note goes to the pi session that made this page. The agent answers by changing the page or replying here.</p>
+<ol id="notes"></ol>
+<p id="empty" class="hint">No notes yet. Use “Add note” and click the part you mean.</p>
+<button id="whole">Note on the whole page</button>
+</section>
+<div id="composer" hidden role="dialog" aria-label="New note">
+<p class="where" id="composer-where"></p>
+<textarea id="composer-text" aria-label="Note for the agent" placeholder="What should change here?"></textarea>
+<div class="row"><span>⌘/Ctrl + Enter sends</span><span><button id="composer-cancel">Cancel</button> <button id="composer-save" class="primary">Send to agent</button></span></div>
+</div>
+<nav id="bar" aria-label="Page tools">
+<button id="note" aria-pressed="false">Add note</button>
+<button id="toggle">Notes<span id="count"></span></button>
+<select id="versions" aria-label="Version" hidden></select>
+<button id="print" title="Print or save as PDF (light palette)">Print</button>
+<a href="/" title="All pages">All pages</a>
+</nav>
+<p id="status" role="status"></p>
+<script type="application/json" id="pv-viewer-data">${jsonForScript(page)}</script>
+<script nonce="${nonce}">${VIEWER_JS}</script>
+</body>
+</html>
+`;
+}
+
+export type { PageMeta };
