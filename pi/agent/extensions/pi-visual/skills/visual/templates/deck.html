@@ -1,0 +1,33 @@
+<section class="pv-slide">
+  <p class="pv-eyebrow">Platform review · illustrative</p>
+  <h1>Deploys should not sign anyone out</h1>
+  <p>Proposal: move sessions out of process memory.</p>
+</section>
+<section class="pv-slide">
+  <h2>Every deploy signs out every user</h2>
+  <figure class="pv-figure" id="deck-tickets">
+    <figcaption>Sign-out tickets per day. The peaks are deploy days.</figcaption>
+  </figure>
+</section>
+<section class="pv-slide">
+  <h2>Redis keeps sessions through a restart and can revoke one at once</h2>
+  <ul>
+    <li>Survives deploys: sessions live outside the app process.</li>
+    <li>Revocable: locking an account deletes its key.</li>
+    <li>Cost: one more service to run, about 1 ms per request.</li>
+  </ul>
+</section>
+<section class="pv-slide">
+  <h2>Needed today: an owner for the Redis instance</h2>
+  <p>With an owner named, the change ships before the March launch.</p>
+</section>
+<script>
+pv.chart("#deck-tickets", {
+  type: "bar",
+  label: "Sign-out tickets peak on deploy days",
+  x: ["Mon", "Tue", "Wed", "Thu", "Fri", "Mon", "Tue", "Wed", "Thu", "Fri"],
+  series: [{ name: "tickets", values: [2, 1, 19, 3, 2, 1, 22, 2, 1, 17] }],
+  y: { label: "tickets per day", min: 0 },
+  height: 300,
+});
+</script>

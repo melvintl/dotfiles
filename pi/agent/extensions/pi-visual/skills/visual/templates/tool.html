@@ -1,0 +1,47 @@
+<p class="pv-lead">How long a retry policy can keep a caller waiting.</p>
+<div class="split">
+  <figure class="pv-figure" id="retry-chart">
+    <figcaption id="retry-caption" aria-live="polite"></figcaption>
+  </figure>
+  <form class="pv-panel" id="retry-form">
+    <p><label for="base">First delay, ms</label><br><input id="base" type="number" min="1" max="60000" value="200"></p>
+    <p><label for="factor">Backoff factor</label><br><input id="factor" type="number" min="1" max="10" step="0.1" value="2"></p>
+    <p><label for="tries">Retries</label><br><input id="tries" type="number" min="1" max="12" value="5"></p>
+    <p><label for="cap">Delay cap, ms</label><br><input id="cap" type="number" min="1" max="600000" value="5000"></p>
+    <p id="retry-error" role="alert" style="color:var(--red)"></p>
+    <p>Total wait: <output id="retry-total" for="base factor tries cap"></output></p>
+    <button type="button" id="retry-reset">Reset</button>
+  </form>
+</div>
+<script>
+// One pure model; the handlers only read inputs, call it and render.
+function delays({ base, factor, tries, cap }) {
+  return Array.from({ length: tries }, (_, i) => Math.min(cap, Math.round(base * factor ** i)));
+}
+const DEFAULTS = { base: 200, factor: 2, tries: 5, cap: 5000 };
+const fields = ["base", "factor", "tries", "cap"];
+const form = document.getElementById("retry-form");
+
+function render() {
+  const input = Object.fromEntries(fields.map((name) => [name, Number(document.getElementById(name).value)]));
+  const bad = fields.find((name) => !Number.isFinite(input[name]) || input[name] < Number(document.getElementById(name).min) || input[name] > Number(document.getElementById(name).max));
+  document.getElementById("retry-error").textContent = bad ? `"${document.querySelector(`label[for=${bad}]`).textContent}" must be between ${document.getElementById(bad).min} and ${document.getElementById(bad).max}.` : "";
+  if (bad) return;
+  input.tries = Math.round(input.tries);
+  const waits = delays(input);
+  const total = waits.reduce((sum, ms) => sum + ms, 0);
+  document.getElementById("retry-total").textContent = `${(total / 1000).toFixed(1)} s`;
+  document.getElementById("retry-caption").textContent = `Wait before each retry. After ${input.tries} retries the caller has waited ${(total / 1000).toFixed(1)} s${waits.at(-1) === input.cap ? "; the cap is reached" : ""}.`;
+  pv.chart("#retry-chart", { type: "bar", label: "Delay before each retry", x: waits.map((_, i) => `retry ${i + 1}`), series: [{ name: "delay", values: waits }], y: { label: "milliseconds", min: 0 }, height: 300 });
+  pv.store.set("retry", input);
+}
+
+const saved = pv.store.get("retry", DEFAULTS);
+for (const name of fields) document.getElementById(name).value = saved[name] ?? DEFAULTS[name];
+form.addEventListener("input", render);
+document.getElementById("retry-reset").addEventListener("click", () => {
+  for (const name of fields) document.getElementById(name).value = DEFAULTS[name];
+  render();
+});
+render();
+</script>

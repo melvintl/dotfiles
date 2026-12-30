@@ -26,7 +26,7 @@ understand the categories, choose a layered diagram instead.
     <div id="info" aria-live="polite" style="margin-top:12px;color:var(--soft)">Click a node to see its connections.</div>
   </aside>
 </div>
-<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
 <script>
 const nodes = [
   { id: "C", group: "systems", note: "Bell Labs, 1972" }, { id: "Lisp", group: "functional" },

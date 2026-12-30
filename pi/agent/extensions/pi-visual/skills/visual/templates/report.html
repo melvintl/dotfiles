@@ -1,0 +1,34 @@
+<p class="pv-lead"><strong>Recommend moving session storage to Redis before the March launch.</strong> It removes the one component that cannot be restarted without logging everyone out; the cost is a new dependency to operate. Illustrative content.</p>
+
+<h2>Sessions are lost on every deploy</h2>
+<p>Sessions live in the memory of each app process. A deploy restarts the processes, so every signed-in user is signed out. Support tickets about "logged out while paying" follow each release.</p>
+<figure class="pv-figure" id="tickets">
+  <figcaption>Sign-out tickets per day over two weeks. The three peaks are the three deploys.</figcaption>
+</figure>
+
+<h2>Three options were compared</h2>
+<table class="pv-table">
+  <thead><tr><th>Option</th><th>Survives deploy</th><th class="num">Added latency</th><th>New to operate</th></tr></thead>
+  <tbody>
+    <tr><td>Keep in memory, sticky sessions</td><td><span class="pv-chip risk">No</span></td><td class="num">0 ms</td><td>Nothing</td></tr>
+    <tr><td>Signed cookies</td><td><span class="pv-chip ok">Yes</span></td><td class="num">0 ms</td><td>Key rotation</td></tr>
+    <tr><td>Redis</td><td><span class="pv-chip ok">Yes</span></td><td class="num">1 ms</td><td>One Redis instance</td></tr>
+  </tbody>
+</table>
+<p>Signed cookies fail on one requirement: a session must be revocable at once when an account is locked, and a cookie cannot be recalled.</p>
+<div class="pv-callout"><p><strong>Decision needed by 14 February:</strong> who operates the Redis instance. Without an owner the change should not ship.</p></div>
+
+<h2>What was not checked</h2>
+<p>Failover behaviour was read from the documentation, not tested. Memory sizing assumes today's session count.</p>
+
+<p class="pv-sources">Sources: support ticket export (attached as a file in a real report), deploy log, Redis documentation on persistence. All numbers here are illustrative.</p>
+<script>
+pv.chart("#tickets", {
+  type: "bar",
+  label: "Sign-out tickets peak on the three deploy days",
+  x: ["3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"],
+  series: [{ name: "tickets", values: [2, 1, 19, 3, 2, 1, 2, 22, 2, 1, 3, 2, 17, 2] }],
+  y: { label: "tickets per day", min: 0 },
+  height: 260,
+});
+</script>
