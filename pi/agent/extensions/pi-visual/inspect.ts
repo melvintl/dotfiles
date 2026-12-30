@@ -426,7 +426,7 @@ export function inspectGeometry() {
 		for (const text of list) found.push([3, "pv.graph layout", text, /px wide/.test(text)
 			? "set direction: \"down\", shorten labels, put fewer nodes on one rank (rank: n), or split the graph into two figures"
 			: /no clear place for the label/.test(text)
-				? "shorten that edge label or drop it and say it in the caption, set direction, or give the two nodes ranks further apart (rank: n)"
+				? "pv.graph already laid this out with room reserved for every label and still found none: there are too many labelled lines between these boxes. Say some of the labels in the caption instead, or split the graph into two figures"
 				: "list sources first in nodes, set direction, set rank on the nodes involved, or split the graph; see references/graph.md"]);
 	}
 	return found.slice(0, 200);

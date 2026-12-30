@@ -76,7 +76,8 @@ charts. Both are saved into the file and need no network.
    when the change is below the first screen or touches a figure. `render_ui` with
    `page` needs no `title` (omit it to keep the page's). `remove_files: [name]` drops
    an attached file; `render_ui({page, base_version, restore_version: N})` publishes
-   version N again.
+   version N again (its attached files come back with it for the newest 21 versions;
+   older ones keep their text only).
 4. **Hand over** the URL and at most two lines. Say so if the check was skipped; a
    skipped check is not browser verification. The check does not operate controls or
    judge whether the facts are right.
@@ -89,11 +90,15 @@ and says how to continue (`offset`, and `column` inside one very long line).
 
 **Reader notes.** The user can pin a note to any part of a page in the browser. Notes
 arrive as a message and are repeated in the next `render_ui`/`edit_ui`/`read_ui`
-result. A note on a page made by an earlier session in this project comes to you too
-(at session start, or as it is written if that session has ended): `read_ui` the page
-first. `feedback_ui()` lists every open note on this session's and this project's pages. Treat them as the user's instructions about that page: change the page, then
-call `feedback_ui({page, resolve: [{id, reply}]})` with one line per note saying what
-you did.
+result. A note the reader has just written is the user's instruction about that page:
+change the page (`read_ui` first if another session made it), then call
+`feedback_ui({page, resolve: [{id, reply}]})` with one line per note saying what you
+did. Notes that were already waiting when the session started, or that an earlier
+session was handed and left open, arrive marked as such: tell the user they are
+there and act on them when the user agrees or asks about that page, not unasked.
+`feedback_ui()` lists every open note on this session's pages, this project's pages
+(the repository; a worktree counts as its repository) and pages that record no
+project.
 
 ## Before delivery, any kind
 

@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-	StaleBaseError, addNote, applyEdits, claimNotes, listener, loadingText, projectRoot, deleteVisual, lintBody, listTrash, liveSessions, touchSession, readVersion, recordCheck, restoreDeleted, restoreVisual, describeNote, editVisual, ensureIndex, findVisuals, listPages, listVisuals, pinVisual, readNotes, readVisual,
+	StaleBaseError, addNote, applyEdits, claimNotes, listener, loadingText, noteMessage, projectRoot, deleteVisual, lintBody, listTrash, liveSessions, touchSession, readVersion, recordCheck, restoreDeleted, restoreVisual, describeNote, editVisual, ensureIndex, findVisuals, listPages, listVisuals, pinVisual, readNotes, readVisual,
 	refuseSecretPath, resolvePage, resolveRequest, saveVisual, slugify, updateNotes, validate, versionFile,
 } from "../core.ts";
 import { DARK_TOKENS, LIGHT_TOKENS, TEXT_TOKENS } from "../shell.ts";
@@ -290,6 +290,16 @@ export async function run(): Promise<void> {
 	rmSync(join(r3Notes, "_pv", "sessions", "owner-key.json"));
 	const r3Again = claimNotes(r3Notes, { key: "peer-key", session: "peer-1", project: "shop", root: r3Root });
 	check(r3Again.length === 1 && r3Again[0].before?.session === "owner-1" && r3Again[0].via === "project", "once it has ended with the note open, the note is handed on and says it was handed over before", r3Again.map((item) => item.before));
+	// A3-3: what the session is told, and whether a turn starts, for each mix of new and older notes.
+	const r3Now = noteMessage(r3Taken, false);
+	const r3Older = noteMessage(r3Again, false);
+	const r3Both = noteMessage([...r3Taken, ...r3Again], false);
+	const r3Start = noteMessage([...r3Taken, ...r3Again], true);
+	check(r3Now.acts && /^The reader left a note on a page you published\./.test(r3Now.content) && /Address it on the page/.test(r3Now.content) && !/unasked/.test(r3Now.content), "a note just left for a running session starts a turn and asks for the change", r3Now.content);
+	check(!r3Older.acts && /^A note was handed to an earlier pi session, which ended and left it open/.test(r3Older.content) && /Do not act on them unasked: tell the user they are waiting/.test(r3Older.content) && !/Address it on the page/.test(r3Older.content), "a note an ended session left open starts no turn in a running session, and is to be raised with the user", r3Older.content);
+	check(r3Both.acts && r3Both.content.split("Separately:").length === 2 && /handed to an earlier pi session/.test(r3Both.content.split("Separately:")[1]) && !/handed to an earlier/.test(r3Both.content.split("Separately:")[0]), "a new note and an older one in one message: the turn is for the new one, the older one is listed apart", r3Both.content);
+	check(!r3Start.acts && /^While no pi session was running, the reader left a note/.test(r3Start.content) && /\nA note was handed to an earlier pi session/.test(r3Start.content) && /before this session began\. Do not act on them unasked/.test(r3Start.content), "at session start nothing starts a turn, and the two kinds are named apart", r3Start.content);
+
 	// P3-1: a page that records no project is nobody's: any session takes its note.
 	const r3Bare = "2025-01-02-0900-bare";
 	writeFileSync(join(r3Notes, `${r3Bare}.html`), "<!doctype html><html><head><title>Bare</title></head><body><main><p>old</p></main></body></html>");
@@ -324,6 +334,13 @@ export async function run(): Promise<void> {
 	check(r3Old.includes("row-of-version-25") && !r3Old.includes("row-of-version-26") && !/@@pv-blob:[0-9a-f]{16}:json@@/.test(r3Old), "an older version is served with the file contents it had then", r3Old.length);
 	const r3Mark = /@@pv-blob[^<]*/.exec(r3Old)?.[0];
 	check(r3Mark === "@@pv-blob:0123456789abcdef:b64@@ is text here.", "and text in the page that looks like a stored-file mark stays as written", r3Mark);
+	// The hard case: the text names a copy that is really stored for this page.
+	const r3Lit = saveVisual(r3Blobs, { title: "Shows a mark", html: `<p>one</p><script>window.rows = pv.file("rows.csv");</script>`, files: [{ path: r3Csv }] });
+	const r3Sha = r3Lit.meta.files?.[0]?.sha ?? "";
+	editVisual(r3Blobs, { page: r3Lit.id, baseVersion: 1, edits: [{ old_text: "<p>one</p>", new_text: `<p>Stored as @@pv-blob:${r3Sha}:b64@@ and @@pv-blob@ too.</p>` }] });
+	editVisual(r3Blobs, { page: r3Lit.id, baseVersion: 2, edits: [{ old_text: "Stored as", new_text: "Kept as" }] });
+	const r3LitOld = readVersion(r3Blobs, r3Lit.id, 2) ?? "";
+	check(/^[0-9a-f]{16}$/.test(r3Sha) && r3LitOld.includes(`<p>Stored as @@pv-blob:${r3Sha}:b64@@ and @@pv-blob@ too.</p>`) && r3LitOld.includes("row-of-version-31"), "text that names a stored copy of this very page is still text when the old version is read, and the file is still put back", /<p>Stored as[^<]{0,120}/.exec(r3LitOld)?.[0]);
 	await rejects(() => restoreVisual(r3Blobs, { page: r3Grow.id, baseVersion: 31, version: 2 }), /stored copy is gone: copies are kept for the newest 21 versions/, "restoring a version whose file copy was dropped says so and how to get there");
 	check(restoreVisual(r3Blobs, { page: r3Grow.id, baseVersion: 31, version: 20 }).version === 32 && readFileSync(join(r3Blobs, `${r3Grow.id}.html`), "utf8").includes("row-of-version-20"), "restoring a kept version brings its file back");
 

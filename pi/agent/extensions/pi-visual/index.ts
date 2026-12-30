@@ -38,7 +38,7 @@ import { fileURLToPath } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
-	KINDS, claimNotes, deleteVisual, describeNote, editVisual, ensureIndex, findVisuals, forgetSession, lintBody, listTrash, listVisuals, listener, projectMatch, projectRoot, restoreDeleted, restoreVisual, touchSession, readNotes, readVisual, recordCheck, refuseSecretPath, resolvePage, saveVisual, updateNotes,
+	KINDS, claimNotes, deleteVisual, describeNote, editVisual, ensureIndex, findVisuals, forgetSession, lintBody, listTrash, listVisuals, listener, noteMessage, projectMatch, projectRoot, restoreDeleted, restoreVisual, touchSession, readNotes, readVisual, recordCheck, refuseSecretPath, resolvePage, saveVisual, updateNotes,
 	type ClaimedNote, type Kind, type Origin, type PageMeta, type SavedVisual,
 } from "./core.ts";
 import { checkMessage, checkVisual, type VisualCheck } from "./check.ts";
@@ -430,25 +430,7 @@ export default function (pi: ExtensionAPI) {
 			} catch {}
 		}
 		if (!claimed.length) return;
-		const line = (item: ClaimedNote) => `- ${describeNote(item.page, item.note)}`;
-		const whose = (items: ClaimedNote[]) => (items.every((item) => item.via === "owner") ? "on a page you published"
-			: items.every((item) => item.via === "any") ? "on a page that records no project (made before pages did; read_ui returns its source)"
-			: "on a page in this project (some were made by another pi session; read_ui returns their source)");
-		const count = (items: ClaimedNote[]) => (items.length === 1 ? "a note" : `${items.length} notes`);
-		// Notes that waited (left while no session ran, or handed to a session that ended with them open) are not
-		// this session's task: it is told what is there and the decision stays with the user.
-		const fresh = claimed.filter((item) => !item.before);
-		const again = claimed.filter((item) => item.before);
-		const leftOpen = again.length ? `${again.length === 1 ? "A note was" : `${again.length} notes were`} handed to an earlier pi session, which ended and left ${again.length === 1 ? "it" : "them"} open (${whose(again)}):\n${again.map(line).join("\n")}` : "";
-		const ask = "Do not act on them unasked: tell the user they are waiting, and address them when the user agrees or their request is about these pages (read_ui for the source, edit_ui, then feedback_ui with page and resolve).";
-		const acts = !startOfSession && fresh.length > 0;
-		let content: string;
-		if (acts) {
-			content = `The reader left ${count(fresh)} ${whose(fresh)}. This is the user's feedback, written in the browser:\n${fresh.map(line).join("\n")}\nAddress it on the page (read_ui if you need the source, then edit_ui), then call feedback_ui with page and resolve.${leftOpen ? `\n\nSeparately: ${leftOpen}\nThose are older. ${ask}` : ""}`;
-		} else {
-			const parts = [fresh.length ? `While no pi session was running, the reader left ${count(fresh)} ${whose(fresh)}:\n${fresh.map(line).join("\n")}` : "", leftOpen].filter(Boolean);
-			content = `${parts.join("\n")}\nThese were written in the browser before ${startOfSession ? "this session began" : "now"}. ${ask}`;
-		}
+		const { content, acts } = noteMessage(claimed, startOfSession);
 		// A note the reader has just left starts a turn in a running session. Notes that were waiting are shown
 		// without one, and reach the model with the user's next prompt: nothing runs that the user did not start.
 		pi.sendMessage({ customType: "pi-visual-note", content, display: true }, acts ? { triggerTurn: true, deliverAs: "followUp" } : { triggerTurn: false });

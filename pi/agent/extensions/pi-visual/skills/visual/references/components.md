@@ -67,14 +67,20 @@ text does not wrap itself. Ids are unique per page.
   `label` (what the chart shows, for screen readers); `height`. Every series is drawn
   in all three types: lines are named at their right end, grouped bars (`bar` or
   `hbar` with several series) get a legend. A series without `color` takes one no
-  other series named. Use `hbar` for named categories; under a `bar` chart only
+  other series named; there are seven colours, so past seven series they repeat
+  (dashed on a line chart) and the check says so: show the few that matter and sum
+  the rest. Axis ticks take as many decimals as their step needs; a `y.format` that
+  rounds two ticks to the same text is reported. Event marks close together stack
+  their names in rows. Grouped bars print a value on every bar or on none. Use `hbar` for named categories; under a `bar` chart only
   short or sequential labels fit, and names that do not fit are reported. Draws at
   the figure's real width, so text stays 14px on screen and on paper; also writes
   the numbers as a hidden table.
 - `pv.file(name)`, `pv.json(name)`, `pv.csv(name)`: text files attached with `files`.
   `pv.csv` returns an array of objects keyed by the header row; values are strings.
 - `pv.store.get(key, fallback)`, `.set(key, value)`, `.remove(key)`, `.clear()`:
-  per-page state that survives reloads and new versions of the page.
+  per-page state that survives reloads and new versions of the page. In the viewer
+  up to about 2 MB of it is kept; past that the reader is told and the last state
+  that fitted stays. Keep it to settings and inputs, not data.
 - `pv.page`: `{id, version, kind}`.
 
 ## Interaction rules

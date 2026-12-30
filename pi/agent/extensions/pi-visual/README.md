@@ -48,12 +48,13 @@ server).
 ~/.pi/agent/visuals/
   index.html, index.json            one row per page
   <id>.html                         the live version: one self-contained file
-  _pv/<id>/meta.json                title, kind, versions, origin (cwd, project, session), last check
+  _pv/<id>/meta.json                title, kind, versions, origin (cwd, project name and root, session), last check
   _pv/<id>/vN.body.html             the body source of every version (what read_ui and edit_ui use)
   _pv/<id>/vN.html                  rendered files of superseded versions (the last 20), with attached
                                     files replaced by references to blobs/ and put back when served
   _pv/<id>/blobs/<hash>             attached files, stored once by content; meta.json records which
-                                    version carried which (so an old version reads with its own data)
+                                    version carried which (so an old version reads with its own data).
+                                    Kept while the live version or one of the 20 before it uses them
   _pv/<id>/notes.json, thumb.png, captures/
   _pv/sessions/<key>.json           one per running pi session (project, session id), refreshed every few seconds
   _pv/notes.log                     one line per note, watched by sessions
@@ -84,7 +85,7 @@ in-process and the tool result says the links stop with the session.
 | Path | Serves |
 |---|---|
 | `/` | The index: thumbnails, filter box, project filter, pin and delete, grouped by day |
-| `/<id>` | The viewer: the page in a frame, with notes, version picker, print, and reload on new versions. Printing it (the button, Cmd/Ctrl+P or the browser's menu) prints the page, every sheet. A reload or a new version keeps `pv.store` data and the reader's place. Keys go to the page, so a deck's arrows work at once; on a deck or mock the bar starts tucked into the corner, and Present (or F) shows the page full screen |
+| `/<id>` | The viewer: the page in a frame, with notes, version picker, print, and reload on new versions. Printing it (the button, Cmd/Ctrl+P or the browser's menu) prints the page, every sheet (a deck on landscape sheets, one slide each). A reload or a new version keeps `pv.store` data and the reader's place. Keys go to the page, so a deck's arrows work at once; on a deck or mock the bar starts tucked into the corner, and Present (or F) shows the page full screen |
 | `/<id>.html`, `?v=N` | The page file, or a kept older version |
 | `/api/health`, `/api/pages`, `/api/page`, `/api/events` | Read API for the index and viewer (server-sent events for live reload) |
 | `/api/notes`, `/api/pin`, `/api/delete` | Write API |
@@ -108,9 +109,17 @@ note box; the note is stored with what was pointed at (selector, quoted text,
 nearest heading) and the version. A note goes to the pi session that made the
 page if it is running, as a message that starts a turn; otherwise to a session
 running in the same project; otherwise it waits, and the next session that
-starts in that project is shown it (nothing runs until the user prompts). The
+starts in that project is shown it (nothing runs until the user prompts, and
+the message asks the agent to tell the user rather than act unasked; the same
+goes for notes an earlier session was handed and left open). A project is the
+repository, by its full path: a worktree belongs to the repository it was made
+from, and two repositories with the same folder name are two projects. A page
+that records no project (made before pages did) has no session to wait for, so
+its notes go to any running session. A session that starts in another project
+gets one line saying how many notes wait elsewhere. The
 viewer says which of these happened ("handed to a pi session", "on its way",
-"waiting: no pi session is running for this project"). Open notes are also
+"waiting: no pi session is running for this project", or that the session it
+was handed to has ended). Open notes are also
 repeated in the next tool result for that page, and `feedback_ui()` lists them. The agent
 answers by changing the page and calling `feedback_ui` with `resolve`; the
 reply shows next to the note.
