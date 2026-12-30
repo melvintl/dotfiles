@@ -25,11 +25,13 @@ Modes:
   --links-only      Link/copy configs only; skip dependency clones
   --bootstrap-only  Clone shell/tmux deps only (existing clones are left
                     untouched, never updated); skip config links/copies
-  --doctor          Report link/tool status without changing anything
+  --doctor          Report link/tool status without changing anything; lists
+                    only what needs action, with counts for the rest
 
 Options:
   --dry-run         Print changes that would be made without writing
-  -v, --verbose     Also list paths that are already in place (or VERBOSE=1)
+  -v, --verbose     Also list paths that are already in place, and in doctor
+                    every check (or VERBOSE=1)
   -h, --help        Show this help
 EOF
 }
@@ -270,15 +272,75 @@ apply_manifest() {
   done
 }
 
+# Doctor findings. `ok` (in place) and `skip` (an optional tool that is not
+# installed) are counted, and listed only when verbose; `warn` and `missing`
+# need action and are always listed.
+DOC_OK=0
+DOC_WARN=0
+DOC_MISSING=0
+DOC_SKIP=0
+SECTION_OK=0
+SECTION_SKIP=0
+SECTION_OPEN=0
+
+report() {
+  local status="$1"
+  shift
+  case "$status" in
+    ok) DOC_OK=$((DOC_OK + 1)) SECTION_OK=$((SECTION_OK + 1)) ;;
+    skip) DOC_SKIP=$((DOC_SKIP + 1)) SECTION_SKIP=$((SECTION_SKIP + 1)) ;;
+    warn) DOC_WARN=$((DOC_WARN + 1)) ;;
+    missing) DOC_MISSING=$((DOC_MISSING + 1)) ;;
+  esac
+  if ((VERBOSE)) || [[ "$status" == warn || "$status" == missing ]]; then
+    printf '%s: %s\n' "$status" "$*"
+  fi
+}
+
+# Close the open section with a tally of the lines it did not list.
+section_end() {
+  local tally=""
+  if ((SECTION_OPEN && !VERBOSE)); then
+    if ((SECTION_OK)); then
+      tally="$SECTION_OK ok"
+    fi
+    if ((SECTION_SKIP)); then
+      tally="${tally:+$tally, }$SECTION_SKIP optional not installed"
+    fi
+    if [[ -n "$tally" ]]; then
+      printf '    %s\n' "$tally"
+    fi
+  fi
+  SECTION_OPEN=0
+  SECTION_OK=0
+  SECTION_SKIP=0
+}
+
+section() {
+  section_end
+  echo "==> $1"
+  SECTION_OPEN=1
+}
+
+doctor_summary() {
+  section_end
+  printf 'doctor: %d ok, %d warn, %d missing, %d optional not installed' \
+    "$DOC_OK" "$DOC_WARN" "$DOC_MISSING" "$DOC_SKIP"
+  if ((!VERBOSE && DOC_OK + DOC_SKIP)); then
+    printf ' (make doctor VERBOSE=1 lists them all)'
+  fi
+  printf '\n'
+}
+
 link_status() {
   local source="$1" target="$2"
 
   if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
-    printf 'ok: %s -> %s\n' "$target" "$source"
+    report ok "$target -> $source"
   elif [[ -e "$target" || -L "$target" ]]; then
-    printf 'warn: %s exists but does not link to %s\n' "$target" "$source"
+    report warn "$target exists but does not link to $source"
   else
-    printf 'missing: %s -> %s\n' "$target" "$source"
+    report missing "$target -> $source"
   fi
 }
 
@@ -286,55 +348,84 @@ file_status() {
   local source="$1" target="$2"
 
   if [[ -f "$target" && ! -L "$target" ]] && cmp -s "$source" "$target"; then
-    printf 'ok: %s matches %s\n' "$target" "$source"
+    report ok "$target matches $source"
   elif [[ -e "$target" || -L "$target" ]]; then
-    printf 'warn: %s exists but differs from %s\n' "$target" "$source"
+    report warn "$target exists but differs from $source"
   else
-    printf 'missing: %s copy of %s\n' "$target" "$source"
+    report missing "$target copy of $source"
   fi
 }
 
+# The agent-skills repo prints its own report: "ok <agent> <skill>" lines,
+# problem lines, notes, then "<n> problem(s)". Fold it into the same counts.
+agent_skills_status() {
+  local line
+  while IFS= read -r line; do
+    case "$line" in
+      ok\ *)
+        DOC_OK=$((DOC_OK + 1)) SECTION_OK=$((SECTION_OK + 1))
+        if ((VERBOSE)); then
+          printf '%s\n' "$line"
+        fi
+        ;;
+      "0 problem(s)"*)
+        if ((VERBOSE)); then
+          printf '%s\n' "$line"
+        fi
+        ;;
+      *" problem(s)"* | note:* | " "*) printf '%s\n' "$line" ;;
+      *)
+        DOC_WARN=$((DOC_WARN + 1))
+        printf '%s\n' "$line"
+        ;;
+    esac
+  done < <(bash "$AGENT_SKILLS/bin/link.sh" --doctor || true)
+}
+
+# The ~ in these messages is display text, not a path to expand.
+# shellcheck disable=SC2088
 doctor() {
-  echo "==> dotfiles repo"
-  printf 'ok: DOTFILES=%s\n' "$DOTFILES"
+  section "dotfiles repo"
+  report ok "DOTFILES=$DOTFILES"
   if [[ -r "$HOME/.dotfiles.env" ]]; then
-    printf 'ok: ~/.dotfiles.env exists\n'
+    report ok '~/.dotfiles.env exists'
   else
-    printf 'missing: ~/.dotfiles.env (created by setup; exports DOTFILES_DIR)\n'
+    report missing '~/.dotfiles.env (created by setup; exports DOTFILES_DIR)'
   fi
 
-  echo "==> links"
+  section "links"
   apply_manifest doctor link
   if [[ -e "$HOME/.config/tmux/tmux.conf" ]]; then
-    printf 'warn: ~/.config/tmux/tmux.conf exists; setup leaves ~/.tmux.conf alone\n'
+    report warn '~/.config/tmux/tmux.conf exists; setup leaves ~/.tmux.conf alone'
   else
     link_status "$DOTFILES/.tmux.conf" "$HOME/.tmux.conf"
   fi
   if command -v zsh >/dev/null; then
     link_status "$DOTFILES/.zshrc" "$HOME/.zshrc"
   else
-    printf 'warn: zsh not found; setup skips ~/.zshrc\n'
+    report warn 'zsh not found; setup skips ~/.zshrc'
   fi
   if command -v voxtype >/dev/null; then
     link_status "$DOTFILES/.config/voxtype/config.toml" "$HOME/.config/voxtype/config.toml"
   else
-    printf 'warn: voxtype not found; setup skips ~/.config/voxtype/config.toml\n'
+    report skip 'voxtype not found (optional); setup skips ~/.config/voxtype/config.toml'
   fi
 
-  echo "==> copied configs"
+  section "copied configs"
   apply_manifest doctor copy
 
-  echo "==> agent skills"
+  section "agent skills"
   if [[ -f "$AGENT_SKILLS/bin/link.sh" ]]; then
-    bash "$AGENT_SKILLS/bin/link.sh" --doctor || true
+    agent_skills_status
   else
-    printf 'warn: no agent-skills repo at %s; agent skills are not linked\n' "$AGENT_SKILLS"
+    report warn "no agent-skills repo at $AGENT_SKILLS; agent skills are not linked"
   fi
 
-  echo "==> tools"
+  section "tools"
   # shellcheck source=bin/doctor_tools.sh
   source "$DOTFILES/bin/doctor_tools.sh"
   doctor_tools
+  doctor_summary
 }
 
 link_configs() {

@@ -34,6 +34,8 @@ class DoctorTests(unittest.TestCase):
             "HOME": str(self.home),
             "PATH": str(self.tools),
             "LC_ALL": "C",
+            # List every check; test_quiet_by_default covers the default.
+            "VERBOSE": "1",
             "AGENT_SKILLS_DIR": str(self.base / "no-agent-skills"),
         }
 
@@ -69,7 +71,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         self.assertEqual(self.snapshot(), before, "doctor changed HOME")
         self.assertIn("==> copied configs", result.stdout)
-        self.assertIn("warn: tflint not found", result.stdout)  # report completes
+        self.assertIn("\ndoctor: ", result.stdout)  # report completes
         return result.stdout
 
     def test_absent_tools(self):
@@ -77,7 +79,11 @@ class DoctorTests(unittest.TestCase):
         for cmd, minimum in (("nvim", "0.12.0"), ("tmux", "3.5"),
                              ("fzf", "0.48.0"), ("tree-sitter", "0.26.1")):
             self.assertIn(f"warn: {cmd} not found (>= {minimum};", output)
-        self.assertIn("warn: stylua not found (optional repo development; no minimum specified", output)
+        self.assertIn("skip: stylua not found (optional repo development; no minimum specified", output)
+        for cmd in ("terraform", "terraform-ls", "tflint"):
+            self.assertIn(f"skip: {cmd} not found (optional)", output)
+        self.assertIn("skip: voxtype not found (optional)", output)
+        self.assertIn("warn: git not found", output)
         self.assertIn("cargo install tree-sitter-cli (not npm", output)
         self.assertIn("install/upgrade tmux >= 3.5 (brew install tmux / apt install tmux", output)
         self.assertIn("install/upgrade fzf >= 0.48 (brew install fzf; Linux upstream install: see INSTALL.md)", output)
@@ -230,6 +236,36 @@ class DoctorTests(unittest.TestCase):
             "nvim", "--version", "tmux", "-V", "fzf", "--version",
             "tree-sitter", "--version", "stylua", "--version",
         ])
+
+    def test_quiet_by_default(self):
+        (self.home / ".bashrc").symlink_to(ROOT / ".bashrc")
+        (self.home / ".gitconfig").write_text("local config\n")
+        self.stub("nvim", "NVIM v0.12.0")
+        verbose = self.doctor()
+        self.assertIn("skip: tflint not found", verbose)
+        self.assertNotIn("VERBOSE=1", verbose)
+        del self.env["VERBOSE"]
+        output = self.doctor()
+        lines = output.splitlines()
+        self.assertFalse([line for line in lines if line.startswith(("ok:", "skip:"))])
+        self.assertIn(f"warn: {self.home}/.gitconfig exists but does not link", output)
+        self.assertIn(f"missing: {self.home}/.gitignore -> ", output)
+        self.assertIn("warn: tmux not found", output)
+        # Unlisted lines are tallied under their section.
+        start = lines.index("==> dotfiles repo")
+        self.assertEqual(lines[start + 1:start + 4], [
+            "missing: ~/.dotfiles.env (created by setup; exports DOTFILES_DIR)",
+            "    1 ok", "==> links"])
+        self.assertEqual(lines[-2], "    1 ok, 4 optional not installed")
+        # The last line counts every check, listed or not.
+        counts = {s: sum(line.startswith(f"{s}: ") for line in verbose.splitlines())
+                  for s in ("ok", "warn", "missing", "skip")}
+        self.assertEqual(lines[-1], (
+            f"doctor: {counts['ok']} ok, {counts['warn']} warn, "
+            f"{counts['missing']} missing, {counts['skip']} optional not installed"
+            " (make doctor VERBOSE=1 lists them all)"))
+        self.assertEqual(verbose.splitlines()[-1], lines[-1].split(" (make")[0])
+        self.assertGreater(counts["missing"], 0)
 
     def test_existing_link_and_copy_diagnostics(self):
         (self.home / ".bashrc").symlink_to(ROOT / ".bashrc")

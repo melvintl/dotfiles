@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Read-only tool diagnostics, sourced by quick_setup.sh only in doctor mode.
+# Findings go through its report(): ok, warn, or skip for an optional tool
+# that is not installed.
 # Minimums: nvim/README.md, .tmux.conf, .zshrc.
 # tmux's extended-keys-format needs 3.5 (https://github.com/tmux/tmux/blob/3.5/CHANGES).
 # Tree-sitter's minimum comes from the README at the nvim-treesitter commit
@@ -27,22 +29,23 @@ doctor_version() {
   requirement="$purpose"
   [[ -z "$minimum" ]] || requirement=">= $minimum; $purpose"
   if ! command -v "$cmd" >/dev/null 2>&1; then
-    printf 'warn: %s not found (%s); %s\n' "$cmd" "$requirement" "$hint"
+    # No minimum means nothing here depends on the tool.
+    status=warn
+    [[ -n "$minimum" ]] || status=skip
+    report "$status" "$cmd not found ($requirement); $hint"
     return 0
   fi
   # Parse stdout only: loader warnings on stderr must not hide a valid
   # version. A failed probe is still unverified even with plausible stdout.
   # Never start an editor/server or source shell code.
   if ! output=$("$cmd" "$flag" 2>/dev/null); then
-    printf 'warn: %s version probe failed (%s); check %s %s and PATH; %s\n' \
-      "$cmd" "$requirement" "$cmd" "$flag" "$hint"
+    report warn "$cmd version probe failed ($requirement); check $cmd $flag and PATH; $hint"
     return 0
   fi
   output=${output%%$'\n'*}
   output=${output%$'\r'}
   if [[ ! "$output" =~ $pattern ]]; then
-    printf 'warn: %s version unknown [%s] (%s); check %s %s and PATH; %s\n' \
-      "$cmd" "$output" "$requirement" "$cmd" "$flag" "$hint"
+    report warn "$cmd version unknown [$output] ($requirement); check $cmd $flag and PATH; $hint"
     return 0
   fi
   version=${BASH_REMATCH[1]}
@@ -53,8 +56,7 @@ doctor_version() {
     # .zshrc only sources the legacy file when fzf itself is present. Match
     # its -f test, but don't execute the file or `fzf --zsh` in doctor.
     if [[ "$cmd" == fzf && -f "$HOME/.fzf.zsh" ]]; then
-      printf 'ok: fzf %s (%s); legacy fallback ~/.fzf.zsh available\n' \
-        "$version" "$requirement"
+      report ok "fzf $version ($requirement); legacy fallback ~/.fzf.zsh available"
       return 0
     fi
     status=warn
@@ -64,15 +66,16 @@ doctor_version() {
     case "$cmd:$suffix" in
       nvim:-dev*|nvim:-nightly*) ;;
       *)
-        printf 'warn: %s %s (%s); prerelease compatibility unverified; %s\n' \
-          "$cmd" "$version" "$requirement" "$hint"
+        report warn "$cmd $version ($requirement); prerelease compatibility unverified; $hint"
         return 0
         ;;
     esac
   fi
-  printf '%s: %s %s (%s)' "$status" "$cmd" "$version" "$requirement"
-  [[ "$status" == ok ]] || printf '; %s' "$hint"
-  printf '\n'
+  if [[ "$status" == ok ]]; then
+    report ok "$cmd $version ($requirement)"
+  else
+    report "$status" "$cmd $version ($requirement); $hint"
+  fi
 }
 
 doctor_tools() {
@@ -100,11 +103,19 @@ doctor_tools() {
     'brew install stylua / cargo install stylua (only needed for make fmt / Lua format checks)'
 
   local cmd
-  for cmd in git zsh rg fd jq lazygit delta glow leaf hunk workmux terraform terraform-ls tflint; do
+  for cmd in git zsh rg fd jq lazygit delta glow leaf hunk workmux; do
     if command -v "$cmd" >/dev/null 2>&1; then
-      printf 'ok: %s found\n' "$cmd"
+      report ok "$cmd found"
     else
-      printf 'warn: %s not found; see INSTALL.md for installation instructions\n' "$cmd"
+      report warn "$cmd not found; see INSTALL.md for installation instructions"
+    fi
+  done
+  # Only needed on machines that edit Terraform.
+  for cmd in terraform terraform-ls tflint; do
+    if command -v "$cmd" >/dev/null 2>&1; then
+      report ok "$cmd found"
+    else
+      report skip "$cmd not found (optional); see INSTALL.md for installation instructions"
     fi
   done
 }
