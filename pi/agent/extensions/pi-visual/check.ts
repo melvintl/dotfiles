@@ -444,14 +444,15 @@ export async function checkVisual(file: string, signal?: AbortSignal): Promise<V
 				}
 			}
 		});
-		const send = (method: string, params: object = {}, sessionId = session): Promise<any> => new Promise((resolve, reject) => {
+		const send = (method: string, params: object = {}, sessionId = session, timeoutMs = 8000): Promise<any> => new Promise((resolve, reject) => {
 			if (child?.exitCode !== null || child?.signalCode || signal?.aborted) return reject(new Error("browser is no longer running"));
 			const id = ++sequence;
-			const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out`)); }, 8000);
+			const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out`)); }, timeoutMs);
 			pending.set(id, { resolve, reject, timer });
 			input.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
 		});
-		const target = await send("Target.createTarget", { url: "about:blank" });
+		// The first command also waits for Chrome to start, which can take well over 8s on a cold CI runner.
+		const target = await send("Target.createTarget", { url: "about:blank" }, undefined, 30_000);
 		session = (await send("Target.attachToTarget", { targetId: target.targetId, flatten: true })).sessionId;
 		await send("Page.enable");
 		await send("Runtime.enable");
