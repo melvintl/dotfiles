@@ -64,7 +64,7 @@ const TOKEN_CSS = `
 	${vars(DARK_TOKENS)}
 	--sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 	--mono: "JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, monospace;
-	--pv-measure: 56ch;
+	--pv-measure: 48ch;
 }
 @media (prefers-color-scheme: light) { :root:not([data-pv-theme="dark"]) { color-scheme: light; ${vars(LIGHT_TOKENS)} } }
 :root[data-pv-theme="light"] { color-scheme: light; ${vars(LIGHT_TOKENS)} }
@@ -139,14 +139,14 @@ ${printCss(`
 const KIND_CSS = `
 /* document: a reading column with figures and tables wider than the text. */
 [data-pv-kind="document"] body { max-width: 1120px; font-size: 17px; line-height: 1.65; }
-[data-pv-kind="document"] header.pv { display: block; border-bottom: 0; margin: 24px auto 8px; max-width: 46rem; padding: 0; }
+[data-pv-kind="document"] header.pv { display: block; border-bottom: 0; margin: 24px auto 8px; max-width: 38rem; padding: 0; }
 [data-pv-kind="document"] header.pv h1 { font-size: 2.5rem; max-width: 22ch; }
 [data-pv-kind="document"] header.pv .pv-meta { margin-top: 10px; }
-[data-pv-kind="document"] main > :where(*), [data-pv-kind="document"] main > section > :where(*) { max-width: 46rem; margin-left: auto; margin-right: auto; }
+[data-pv-kind="document"] main > :where(*), [data-pv-kind="document"] main > section > :where(*) { max-width: 38rem; margin-left: auto; margin-right: auto; }
 [data-pv-kind="document"] main > :where(section), [data-pv-kind="document"] main > :where(figure, .pv-scroll, table, .split, .pv-columns, .pv-kpis, .pv-wide),
 [data-pv-kind="document"] main > section > :where(figure, .pv-scroll, table, .split, .pv-columns, .pv-kpis, .pv-wide) { max-width: none; }
 /* A wide figure spans the page; its caption stays with the text column it belongs to. */
-[data-pv-kind="document"] main :where(figure) > figcaption { max-width: var(--pv-measure); margin-inline: auto; }
+[data-pv-kind="document"] main :where(figure) > figcaption { max-width: 38rem; margin-inline: auto; }
 [data-pv-kind="document"] main > :where(table), [data-pv-kind="document"] main > section > :where(table) { max-width: 100%; }
 [data-pv-kind="document"] .pv-lead { font-size: 1.3rem; }
 [data-pv-kind="document"] .pv-toc { border-left: 2px solid var(--line); padding-left: 16px; }

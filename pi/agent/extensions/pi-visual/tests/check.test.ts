@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { saveVisual, type Kind } from "../core.ts";
+import { lintBody, saveVisual, type Kind } from "../core.ts";
 import { checkMessage, checkVisual, foldFindings, type VisualCheck } from "../check.ts";
 import { check, section, state, tempDir } from "./harness.ts";
 
@@ -131,6 +131,18 @@ export async function run(): Promise<void> {
 		}
 	}
 	check(labelCount >= 20 && struck.length === 0, `no edge runs through any of the ${labelCount} edge labels pv.graph placed`, struck);
+	// A2-7, A2-8: what the browser blocks is reported in plain words with the fix, and source-level slips are issues.
+	const blocked = await page('<p>x</p><img src="shot.png" alt="a"><img src="https://example.invalid/a.png" alt="b"><link rel="stylesheet" href="https://example.invalid/a.css"><script src="https://example.invalid/a.js"></script><script>fetch("https://example.invalid/data.json").catch(() => {});</script>');
+	reports("blocked resources", blocked, /an image file is referenced but not attached.*shot\.png.*files: \[\{path/s, /a remote image is blocked.*pv-file:/s, /a stylesheet from outside the page.*<style>/s, /a script from a host that is not allowed.*libraries\.md/s, /the page tries to fetch from the network.*pv\.json/s);
+	check(!blocked.result.issues.some((issue) => /Content Security Policy/.test(issue)), "and none of them is the browser's raw policy text", blocked.result.issues);
+	const thrown = await page('<p>one</p>\n<p>two</p>\n<script>\nconst a = 1;\nundefinedThing.call();\n</script>');
+	reports("a script error", thrown, /undefinedThing is not defined.*line 5 of the body source/s);
+	const noSlides = await page("<h2>Agenda</h2><p>No slide here.</p>", "deck");
+	reports("a deck without a .pv-slide", noSlides, /a deck has no slides/);
+	const sloppySource = '<div id="a"><p id="a">twice</p>\n<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>';
+	const sloppySaved = saveVisual(dir, { title: "Sloppy source", html: sloppySource });
+	const sloppy = await checkVisual(sloppySaved.file, undefined, { captures: "none", source: sloppySource, lint: lintBody(sloppySource) });
+	check(sloppy.issues.some((issue) => /an id is used more than once: "a" ×2/.test(issue)) && sloppy.issues.some((issue) => /1 <div> is never closed/.test(issue)) && sloppy.issues.some((issue) => /a library version is not exact: \S*chart\.js@4 /.test(issue)), "a repeated id, an unclosed <div> and a library URL without an exact version are issues", sloppy.issues);
 	// O2-14: the layout report itself. A drawing that cannot fit is an issue with advice the caller can follow.
 	const tooWide = await run1(body(join(HERE, "fixtures", "graph", "too-wide.html")));
 	reports("a pv.graph drawing wider than its figure", tooWide, /pv\.graph layout: the drawing is \d+px wide and the figure has \d+px.*Fix: set direction: "down"/);

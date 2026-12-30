@@ -4,7 +4,9 @@
  * height to print the framed page in full; see runtime.js and viewer.ts).
  */
 export function printCss(rules: string): string {
-	const scoped = rules.replace(/([^{}]+)\{([^{}]*)\}/g, (_all, selectors: string, body: string) => {
+	// Both copies carry the same weight (one attribute on <html>), so a rule wins or loses against the
+	// screen rules on paper exactly as it does when the page measures itself.
+	const scoped = (root: string) => rules.replace(/([^{}]+)\{([^{}]*)\}/g, (_all, selectors: string, body: string) => {
 		const parts: string[] = [];
 		let depth = 0;
 		let start = 0;
@@ -16,14 +18,14 @@ export function printCss(rules: string): string {
 		}
 		const out = parts.filter(Boolean).map((selector) => {
 			if (selector.startsWith("/*")) selector = selector.replace(/^\/\*[\s\S]*?\*\/\s*/, "");
-			if (selector.startsWith(":root")) return `html[data-pv-print]${selector.slice(5)}`;
-			if (selector.startsWith("html")) return `html[data-pv-print]${selector.slice(4)}`;
-			if (selector.startsWith("[data-pv-")) return `html[data-pv-print]${selector}`;
-			return `html[data-pv-print] ${selector}`;
+			if (selector.startsWith(":root")) return `${root}${selector.slice(5)}`;
+			if (selector.startsWith("html")) return `${root}${selector.slice(4)}`;
+			if (selector.startsWith("[data-pv-")) return `${root}${selector}`;
+			return `${root} ${selector}`;
 		});
 		return `${out.join(", ")} {${body}}`;
 	});
-	return `@media print {${rules}}\n${scoped}\n`;
+	return `@media print {${scoped("html:not([data-pv-screen])")}}\n${scoped("html[data-pv-print]")}\n`;
 }
 
 /** Shared visual primitives. Opt-in classes only; they read the shell tokens, so they follow the light and print palettes. */
@@ -34,13 +36,13 @@ export const COMPONENT_CSS = `
 }
 :focus-visible { outline: 2px solid var(--pv-accent); outline-offset: 4px; }
 .split > *, .pv-columns > * { min-width: 0; }
-.pv-lead { color: var(--soft); font-size: 1.15rem; line-height: 1.6; margin: 20px 0 24px; max-width: 62ch; }
+.pv-lead { color: var(--soft); font-size: 1.15rem; line-height: 1.6; margin: 20px 0 24px; max-width: var(--pv-measure); }
 .pv-lead strong { color: var(--strong); }
 .pv-section { margin-top: var(--pv-space-4); }
 .pv-section h2 { font-size: 1.45rem; line-height: 1.25; margin: 0 0 20px; }
 .pv-eyebrow { color: var(--pv-accent); font: 0.78rem/1.5 var(--mono); letter-spacing: .08em; text-transform: uppercase; margin: 0 0 8px; }
 .pv-figure { margin: 0; min-width: 0; }
-.pv-figure figcaption { color: var(--soft); font-size: .9rem; line-height: 1.5; margin-top: 12px; max-width: 76ch; }
+.pv-figure figcaption { color: var(--soft); font-size: .9rem; line-height: 1.5; margin-top: 12px; max-width: 56ch; }
 .pv-scroll { overflow-x: auto; padding: 12px 0; }
 /* Set by the shell only while the region really scrolls: a faded edge says there is more. */
 .pv-scroll[data-pv-scrolls="more"] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
@@ -141,4 +143,8 @@ ${printCss(`
 	.pv-graph { max-width: 100% !important; width: auto !important; }
 	.pv-figure > svg, .pv-scroll > svg, .pv-graph-host svg { max-height: 6.5in; }
 	.pv-eyebrow { break-after: avoid; }
+	/* Paper is narrower than the widths at which these go side by side. Said here so that the page is laid
+	   out the same way when it measures itself for paper in a wide window (runtime.js, chart.js). */
+	.pv-columns, .split, :root:not([data-pv-kind="dashboard"]) .pv-kpis { grid-template-columns: none; }
+	.pv-grid > .span-3, .pv-grid > .span-4, .pv-grid > .span-6, .pv-grid > .span-8 { grid-column: span 12; }
 `)}`;

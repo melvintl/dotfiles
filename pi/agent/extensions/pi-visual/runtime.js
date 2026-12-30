@@ -397,7 +397,10 @@
 		const place = () => {
 			const y = scroller()?.scrollTop ?? 0;
 			const blocks = [...document.querySelectorAll(BLOCKS)];
-			const index = blocks.findIndex((el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom > 4; });
+			// What the reader is on: the first block that starts on screen. A block cut by the top edge (a tall
+			// figure, a long list) is the fallback only, because a change inside it would move what follows.
+			const starts = blocks.findIndex((el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.top < innerHeight * 0.7; });
+			const index = starts >= 0 ? starts : blocks.findIndex((el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom > 4; });
 			if (index < 0 || y < 4) return { y };
 			return { y, anchor: { sign: sign(blocks[index]), index, offset: Math.round(blocks[index].getBoundingClientRect().top) } };
 		};

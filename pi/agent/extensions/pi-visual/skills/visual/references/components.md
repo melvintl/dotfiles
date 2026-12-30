@@ -15,7 +15,7 @@ Keep page-specific CSS scoped to your own classes.
 | `--pv-accent` | The one focus colour (cyan by default); set it on a container to change it |
 | `--pv-space-1` … `--pv-space-4` | 8, 16, 24, 40px |
 | `--sans`, `--mono` | Font stacks |
-| `--pv-measure` | Reading width of paragraphs (68ch) |
+| `--pv-measure` | Reading width of paragraphs (48ch, about 70 characters a line) |
 
 Tokens change with the palette: dark by default, light when the reader's system asks,
 light in print. Use `var(--token)` in CSS and in SVG `fill`/`stroke`; a hex value stays

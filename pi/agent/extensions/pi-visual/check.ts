@@ -160,7 +160,7 @@ const CDN_NAMES = "cdn.jsdelivr.net, cdnjs.cloudflare.com or unpkg.com";
 /** What the browser says when the page's Content-Security-Policy refuses something, as one line with a fix. */
 function blockedFinding(text: string): Finding | undefined {
 	const load = /(?:Loading the|Refused to load the) (image|script|stylesheet|font|media|frame|worker)[^']*'([^']+)'/i.exec(text) ?? /(?:Framing|Refused to frame) '([^']+)'/i.exec(text);
-	const connect = /(?:Connecting to|Refused to connect to) '([^']+)'/i.exec(text) ?? /Fetch API cannot load ([^\s]+?)\.? /i.exec(text);
+	const connect = /(?:Connecting to|Refused to connect to|Fetching content from) '([^']+)'/i.exec(text) ?? /Fetch API cannot load ([^\s]+?)\.? /i.exec(text);
 	if (!/Content Security Policy|violates/i.test(text) && !connect) return undefined;
 	if (connect) return [0, "the page tries to fetch from the network", short(connect[1]), "a page cannot fetch anything; put the data inline, or attach the file with files: [{path}] and read it with pv.json(name), pv.csv(name) or pv.file(name)"];
 	if (!load) return undefined;

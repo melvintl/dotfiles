@@ -268,7 +268,8 @@
 		for (const s of series) {
 			const item = document.createElement("span");
 			const swatch = document.createElement("i");
-			swatch.style.cssText = `display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;background:${s.color}`;
+			// Drawn as a border: browsers leave backgrounds out when printing.
+			swatch.style.cssText = `display:inline-block;box-sizing:border-box;width:12px;height:12px;border-radius:2px;margin-right:6px;border:6px solid ${s.color}`;
 			item.append(swatch, s.name);
 			list.append(item);
 		}

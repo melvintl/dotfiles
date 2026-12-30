@@ -23,6 +23,7 @@ pick.addEventListener("change", () => pv.store.set("choice", pick.value));
 </script>` });
 	// Blocks that must stay whole leave a gap at the foot of each sheet: 12 blocks of 400px are 6 sheets, not 5.
 	const gaps = saveVisual(dir, { title: "Blocks kept whole", kind: "document", html: `<p class="pv-lead">Lead.</p>${Array.from({ length: 12 }, (_, i) => `<pre style="height:400px">block ${i + 1}</pre>`).join("")}<p id="end">The last line.</p>` });
+	const prose = saveVisual(dir, { title: "Prose", kind: "document", html: `<p id="long">${"Request volume varied by less than six percent over the month, so load does not explain the change in the error rate. ".repeat(5)}</p><blockquote><p>We ship on Friday.</p><cite>The release note</cite></blockquote><div style="width:260px"><fieldset><legend>Endpoint</legend><select><option>GET /prices/with/a/very/long/path/that/would/stick/out/of/a/narrow/panel</option></select></fieldset></div>` });
 	const deck = saveVisual(dir, { title: "Four slides", kind: "deck", html: [1, 2, 3, 4].map((n) => `<section class="pv-slide"><h2>Slide ${n}</h2><p>Point ${n}.</p></section>`).join("") });
 	// pv.chart on ordinary awkward data (O2-1, O2-5, O2-6).
 	const charts = saveVisual(dir, { title: "Charts", kind: "dashboard", html: `
@@ -102,6 +103,23 @@ for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] 
 			await tab.goto(`${base}/${deck.name}`, { settle: 600 });
 			check(await tab.pdfPages() === 4, "a deck prints one slide per sheet", await tab.pdfPages());
 
+			// Reading polish (O2-12, O2-13): a comfortable line, styled quotes and field sets, a clean printed header.
+			await tab.goto(`${base}/${prose.name}`, { width: 1280, height: 900, settle: 400 });
+			const read = await tab.eval<{ perLine: number; quote: string; fieldset: string; select: boolean }>(`(() => {
+				const p = document.querySelector("#long");
+				const range = document.createRange(); range.selectNodeContents(p);
+				const rows = new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+				const box = document.querySelector("fieldset").getBoundingClientRect();
+				return { perLine: Math.round(p.textContent.length / rows), quote: getComputedStyle(document.querySelector("blockquote")).borderLeftStyle,
+					fieldset: getComputedStyle(document.querySelector("fieldset")).borderRadius, select: document.querySelector("select").getBoundingClientRect().right <= box.right };
+			})()`);
+			check(read.perLine >= 45 && read.perLine <= 75, `body text in a document runs ${read.perLine} characters a line (45 to 75)`, read);
+			check(read.quote === "solid" && read.fieldset === "8px" && read.select, "a quote and a field set take the page's styling, and a long select stays inside its box", read);
+			await tab.send("Emulation.setEmulatedMedia", { media: "print" });
+			const printed = await tab.eval<string>(`[...document.querySelector("header.pv .pv-meta").childNodes].filter((n) => n.nodeType === 3 || getComputedStyle(n).display !== "none").map((n) => n.textContent).join("").trim()`);
+			await tab.send("Emulation.setEmulatedMedia", { media: "" });
+			check(/v1$/.test(printed) && !/all pages/.test(printed), "the printed header ends at the version: no link and no dangling separator", printed);
+
 			// pv.chart, in the page file at 1280px and at 1024px.
 			await tab.goto(`${base}/${charts.name}`, { width: 1280, height: 900, settle: 600 });
 			const drawn = await tab.eval<{ h2: { fills: string[]; values: string[]; legend: string }; neg: { ticks: string[]; clash: boolean }; lines: { strokes: string[]; mark: string }; refused: string[] }>(`(() => {
@@ -128,7 +146,9 @@ for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] 
 			await tab.goto(`${base}/${charts.name}`, { width: 1280, height: 900, settle: 600 });
 			const screenWidth = await tab.eval<number>(`document.querySelector("#neg svg").viewBox.baseVal.width`);
 			const paper = await tab.eval<{ width: number; after: number }>(`(() => { dispatchEvent(new Event("beforeprint")); const width = document.querySelector("#neg svg").viewBox.baseVal.width; dispatchEvent(new Event("afterprint")); return { width, after: document.querySelector("#neg svg").viewBox.baseVal.width }; })()`);
-			check(paper.width <= 718 && paper.after === screenWidth, "for printing, a chart is drawn again at the paper's width and back afterwards", { screenWidth, ...paper });
+			check(paper.width <= 718 && paper.width > 560 && paper.after === screenWidth, "for printing, a chart in a third-width tile is drawn again at the paper's full width (where tiles stack) and back afterwards", { screenWidth, ...paper });
+			const swatch = await tab.eval<string>(`getComputedStyle(document.querySelector("#h2 .pv-chart-legend i, #h2 figure i, #h2 i")).borderTopWidth`);
+			check(swatch === "6px", "legend colours are drawn as borders, which print without background graphics", swatch);
 			return true;
 		});
 		if (!ran) {
