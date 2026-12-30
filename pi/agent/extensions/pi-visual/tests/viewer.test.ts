@@ -91,6 +91,25 @@ for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] 
 			touchSession(dir, { key: "viewer-test", session: "other", project: "viewer-tests" });
 			const hears = await until(async () => /on its way to the pi session running in this project/.test(await tab.eval<string>(`document.getElementById("notes").textContent`)), 6000);
 			check(hears, "and as on its way once a session in that project is running", await tab.eval(`document.getElementById("notes").textContent`));
+			// E3-1, O3-4: saved state too long for an address (the browser refuses one past about 2 MB and shows a blank page) still comes back.
+			const seen = () => tab.frame<string>(tool.name, `document.getElementById("seen")?.textContent + ":" + String(pv.store.get("big", "")).length`).catch(() => "blank");
+			await tab.goto(`${base}/${tool.id}`);
+			for (const size of [70_000, 600_000, 1_200_000]) {
+				await tab.frame(tool.name, `pv.store.set("big", 'é<&"'.repeat(${size / 4}))`);
+				await wait(500);
+				await tab.goto(`${base}/${tool.id}`);
+				check(await seen() === `three/123:${size}`, `pv.store state of ${size.toLocaleString("en")} characters survives a reload of the viewer`, await seen());
+			}
+			// Past what the viewer keeps, the page still loads with the last state that fitted, and the reader is told.
+			await tab.frame(tool.name, `pv.store.set("big", "x".repeat(2_100_000))`);
+			await wait(700);
+			const told = await tab.eval<string>(`document.getElementById("status").textContent`);
+			await tab.goto(`${base}/${tool.id}`);
+			check(await seen() === "three/123:1200000" && /more than the viewer keeps/.test(told), "state too large to keep is refused with a message, and the page still opens with what was saved before", { seen: await seen(), told });
+			await tab.frame(tool.name, `pv.store.remove("big")`);
+			await wait(300);
+			await tab.goto(`${base}/${tool.id}`);
+			check(await seen() === "three/123:0", "and small state goes back to travelling in the address", await seen());
 			check(readNotes(dir, report.id)[0].delivered === undefined, "the viewer does not claim delivery before a session took the note");
 
 			// A deck answers the arrow keys straight after load, with focus wherever the browser put it.
@@ -100,6 +119,11 @@ for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] 
 			await tab.key("ArrowRight");
 			check(await until(async () => (await count()) === "2 / 4", 3000), "ArrowRight moves a deck in the viewer without a click first", await count());
 			check(await tab.eval(`document.getElementById("bar").classList.contains("is-small") && !document.getElementById("present").hidden`), "on a deck the tool bar starts tucked away and offers Present");
+			// P3-3: F works with the slides focused, which is where focus is after load.
+			await tab.key("f");
+			check(await until(async () => await tab.eval<boolean>(`document.fullscreenElement?.id === "page"`), 3000), "F straight after opening a deck in the viewer goes full screen");
+			await tab.eval(`document.exitFullscreen()`);
+			await wait(300);
 			await tab.goto(`${base}/${deck.name}`, { settle: 600 });
 			check(await tab.pdfPages() === 4, "a deck prints one slide per sheet", await tab.pdfPages());
 

@@ -54,8 +54,40 @@ export interface FileRef {
 
 export interface Origin {
 	cwd?: string;
+	/** The project's name, for display and search: the repository's folder name. */
 	project?: string;
+	/** The project itself: the full path of the repository's main checkout (see projectRoot). */
+	root?: string;
 	session?: string;
+}
+
+/**
+ * The project a directory belongs to: the repository's main checkout, as a full path. A git
+ * worktree resolves to the repository it was made from (its `.git` is a file naming a directory
+ * under the main `.git`), so pages made in a worktree stay with their repository when the worktree
+ * is removed. Outside any repository it is the directory itself. Two repositories with the same
+ * folder name are two projects.
+ */
+export function projectRoot(cwd: string): string {
+	const real = (path: string) => { try { return realpathSync(path); } catch { return path; } };
+	const start = resolve(cwd);
+	for (let at = start; ; at = dirname(at)) {
+		let kind = "";
+		try { const stat = statSync(join(at, ".git")); kind = stat.isDirectory() ? "dir" : stat.isFile() ? "file" : ""; } catch {}
+		if (kind === "dir") return real(at);
+		if (kind === "file") {
+			try {
+				const named = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(at, ".git"), "utf8"))?.[1]?.trim();
+				if (named) {
+					const own = resolve(at, named);
+					const common = resolve(own, readFileSync(join(own, "commondir"), "utf8").trim());
+					if (basename(common) === ".git") return real(dirname(common));
+				}
+			} catch {}
+			return real(at);
+		}
+		if (dirname(at) === at) return real(start);
+	}
 }
 
 export interface Visual {
@@ -100,6 +132,8 @@ export interface PageMeta {
 	updated: string;
 	cwd?: string;
 	project?: string;
+	/** Full path of the project (projectRoot). Pages from before this was kept have only the name. */
+	root?: string;
 	session?: string;
 	pinned?: boolean;
 	/** A page saved before pages had identities: one file, no stored source. Adopted on first change. */
@@ -614,6 +648,7 @@ function commit(dir: string, meta: PageMeta, draft: Draft, files: AttachedFile[]
 	Object.assign(meta, {
 		name: `${id}.html`, title: draft.title, summary: draft.summary, kind: draft.kind, updated: at, files,
 		cwd: origin?.cwd ?? meta.cwd, project: origin?.project ?? meta.project, session: origin?.session ?? meta.session,
+		root: origin ? origin.root ?? (origin.cwd ? projectRoot(origin.cwd) : origin.project ? undefined : meta.root) : meta.root,
 	});
 	delete meta.check;
 	const carried = Object.fromEntries(files.filter((file) => file.sha).map((file) => [file.as, file.sha!]));
@@ -964,12 +999,13 @@ export interface SessionInfo {
 	key: string;
 	session?: string;
 	project?: string;
+	root?: string;
 	pid: number;
 	at: string;
 }
 
 /** Say "this session is running": called at session start and every few seconds after. */
-export function touchSession(dir: string, info: { key: string; session?: string; project?: string }, now = new Date()): void {
+export function touchSession(dir: string, info: { key: string; session?: string; project?: string; root?: string }, now = new Date()): void {
 	if (!/^[\w-]{1,80}$/.test(info.key)) throw new Error("session key must be letters, digits, dash or underscore");
 	mkdirSync(sessionsDir(dir), { recursive: true });
 	writeAtomic(join(sessionsDir(dir), `${info.key}.json`), JSON.stringify({ ...info, pid: process.pid, at: now.toISOString() } satisfies SessionInfo));
@@ -1003,37 +1039,61 @@ export function liveSessions(dir: string, now = Date.now()): SessionInfo[] {
 }
 
 /**
- * Who a note on this page would reach right now: the session that made the page
- * ("owner"), another running session in the same project ("project"), or nobody.
+ * Whether a page belongs to a session's project. Projects are compared by full path: the page's
+ * (kept since pages record it, otherwise worked out from the directory it was made in, while that
+ * still exists) against the session's. Only when a path is missing on either side does the name
+ * decide. A page that records no project at all (made before pages did) belongs to nobody: "open".
  */
-export function listener(dir: string, page: PageMeta, live = liveSessions(dir)): { via: "owner" | "project"; session: SessionInfo } | undefined {
-	const owner = page.session ? live.find((item) => item.session === page.session) : undefined;
-	if (owner) return { via: "owner", session: owner };
-	const peer = page.project ? live.find((item) => item.project === page.project) : undefined;
-	return peer ? { via: "project", session: peer } : undefined;
+export function projectMatch(page: PageMeta, who: { project?: string; root?: string }): "same" | "other" | "open" {
+	let root = page.root;
+	if (!root && page.cwd && existsSync(page.cwd)) { try { root = projectRoot(page.cwd); } catch {} }
+	if (root && who.root) return root === who.root ? "same" : "other";
+	if (page.project) return who.project === page.project ? "same" : "other";
+	return root ? "other" : "open";
 }
 
-export interface ClaimedNote { page: PageMeta; note: Note; via: "owner" | "project" }
+/**
+ * Who a note on this page would reach right now: the session that made the page ("owner"), another
+ * running session in the same project ("project"), any running session for a page that records no
+ * project ("any"), or nobody.
+ */
+export function listener(dir: string, page: PageMeta, live = liveSessions(dir)): { via: "owner" | "project" | "any"; session: SessionInfo } | undefined {
+	const owner = page.session ? live.find((item) => item.session === page.session) : undefined;
+	if (owner) return { via: "owner", session: owner };
+	const peer = live.find((item) => projectMatch(page, item) === "same");
+	if (peer) return { via: "project", session: peer };
+	const anyone = live.find((item) => projectMatch(page, item) === "open");
+	return anyone ? { via: "any", session: anyone } : undefined;
+}
+
+export interface ClaimedNote {
+	page: PageMeta;
+	note: Note;
+	via: "owner" | "project" | "any";
+	/** Set when the note had been handed to a session before, which ended with the note still open. */
+	before?: { at: string; session?: string };
+}
 
 /**
  * Take the open notes this session should be told about, and mark them as handed to it.
  *
  * A note goes to the session that made (or last published) the page while that
  * session is running. When it is not, the note goes to a running session in the
- * same project, or waits for the next one that starts there. A note already
- * handed to a session that has since ended is handed over again, since nobody
- * may have acted on it. Marking happens under the page lock, so two sessions
- * never both take one note.
+ * same project, or waits for the next one that starts there. A page that records
+ * no project (made before pages did) has no session of its own to wait for: its
+ * notes go to whichever session asks first. A note already handed to a session
+ * that has since ended is handed over again, since nobody may have acted on it.
+ * Marking happens under the page lock, so two sessions never both take one note.
  */
-export function claimNotes(dir: string, me: { key: string; session?: string; project?: string; owns?: (page: PageMeta) => boolean }, now = new Date()): ClaimedNote[] {
+export function claimNotes(dir: string, me: { key: string; session?: string; project?: string; root?: string; owns?: (page: PageMeta) => boolean }, now = new Date()): ClaimedNote[] {
 	const live = liveSessions(dir, now.getTime());
 	const claimed: ClaimedNote[] = [];
 	for (const page of listVisuals(dir)) {
-		if (!page.notes?.open || page.legacy) continue;
+		if (!page.notes?.open) continue;
 		const mine = Boolean(me.owns?.(page)) || Boolean(me.session && page.session === me.session);
 		const ownerElsewhere = live.some((item) => item.key !== me.key && page.session && item.session === page.session);
-		const sameProject = Boolean(me.project && page.project === me.project);
-		if (!mine && (ownerElsewhere || !sameProject)) continue;
+		const match = projectMatch(page, me);
+		if (!mine && (ownerElsewhere || match === "other")) continue;
 		const wanted = (note: Note) => {
 			if (note.status !== "open") return false;
 			const to = note.delivered;
@@ -1049,8 +1109,9 @@ export function claimNotes(dir: string, me: { key: string; session?: string; pro
 				const taken = all.filter(wanted);
 				if (!taken.length) return;
 				for (const note of taken) {
+					const before = note.delivered ? { at: note.delivered.at, session: note.delivered.session } : undefined;
 					note.delivered = { at: now.toISOString(), key: me.key, session: me.session };
-					claimed.push({ page, note, via: mine ? "owner" : "project" });
+					claimed.push({ page, note, via: mine ? "owner" : match === "open" ? "any" : "project", ...(before ? { before } : {}) });
 				}
 				writeAtomic(notesFile(dir, page.id), `${JSON.stringify(all, null, 1)}\n`);
 			});

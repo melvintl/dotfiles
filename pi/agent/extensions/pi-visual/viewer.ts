@@ -76,7 +76,7 @@ iframe:fullscreen { background: var(--bg); }
 const VIEWER_JS = String.raw`
 (() => {
 	const page = JSON.parse(document.getElementById("pv-viewer-data").textContent);
-	const frame = document.getElementById("page");
+	let frame = document.getElementById("page");
 	const $ = (id) => document.getElementById(id);
 	const params = new URLSearchParams(location.search);
 	let live = page.version;
@@ -84,9 +84,13 @@ const VIEWER_JS = String.raw`
 	let notes = page.notes;
 	let place = { y: 0 };
 	let listening = page.listening;
+	let homeless = page.homeless;
 	let noting = false;
 	let target = null;
 	const storeKey = "pv-store:" + page.id;
+	const STORE_IN_ADDRESS = 60000;
+	const STORE_LIMIT = 2000000;
+	let storeWarned = false;
 	const api = async (path, body) => {
 		const response = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : undefined);
 		const data = await response.json().catch(() => ({}));
@@ -103,7 +107,18 @@ const VIEWER_JS = String.raw`
 		// and this way the data is there before the page's first script runs.
 		let data = "{}";
 		try { data = JSON.stringify(JSON.parse(localStorage.getItem(storeKey) || "{}")); } catch {}
-		frame.src = "/" + encodeURIComponent(page.name) + "?v=" + version + "&t=" + Date.now() + "#pv-store=" + encodeURIComponent(data);
+		// Small data rides in the address. Past that it goes in the frame's name: the browser refuses an
+		// address over about 2 MB and would show a blank page.
+		const inAddress = data.length <= STORE_IN_ADDRESS;
+		if (!inAddress || frame.name) {
+			// A frame takes its name when it is made, so large data gets a frame of its own.
+			const next = frame.cloneNode(false);
+			next.removeAttribute("src");
+			next.name = inAddress ? "" : "pv-store:" + data;
+			frame.replaceWith(next);
+			frame = next;
+		}
+		frame.src = "/" + encodeURIComponent(page.name) + "?v=" + version + "&t=" + Date.now() + (inAddress ? "#pv-store=" + encodeURIComponent(data) : "");
 		const url = new URL(location.href);
 		if (version === live) url.searchParams.delete("v"); else url.searchParams.set("v", version);
 		history.replaceState(null, "", url);
@@ -156,9 +171,12 @@ const VIEWER_JS = String.raw`
 			row.className = "row";
 			const state = document.createElement("span");
 			if (note.status !== "open") state.textContent = "Resolved by the agent";
-			else if (note.delivered) state.textContent = "Open · handed to a pi session at " + new Date(note.delivered.at).toLocaleTimeString([], { timeStyle: "short" });
-			else if (listening) state.textContent = "Open · on its way to the pi session " + (listening === "owner" ? "that made this page" : "running in this project");
-			else { state.textContent = "Waiting · no pi session is running for this project. The next one that starts there gets it."; state.className = "waiting"; }
+			else if (note.delivered && note.delivered.held !== false) state.textContent = "Open · handed to a pi session at " + new Date(note.delivered.at).toLocaleTimeString([], { timeStyle: "short" });
+			else if (listening) state.textContent = "Open · on its way to " + (listening === "owner" ? "the pi session that made this page" : listening === "project" ? "the pi session running in this project" : "a running pi session (this page records no project)") + (note.delivered ? ", since the session it was handed to has ended" : "");
+			else {
+				state.textContent = "Waiting · " + (note.delivered ? "the pi session it was handed to ended without resolving it, and " : "") + (homeless ? "no pi session is running. The next one that starts gets it." : "no pi session is running for this project. The next one that starts there gets it.");
+				state.className = "waiting";
+			}
 			const remove = document.createElement("button");
 			remove.textContent = "Remove";
 			remove.addEventListener("click", async () => {
@@ -228,7 +246,14 @@ const VIEWER_JS = String.raw`
 				root.setProperty("--pv-pages-letter", String(Number(pages[1]) || 0));
 			}
 		}
-		else if (message.type === "pv-store") { try { const text = JSON.stringify(message.data); if (text.length <= 2000000) localStorage.setItem(storeKey, text); } catch {} }
+		else if (message.type === "pv-store") {
+			// What cannot be kept is said, once per size class, instead of the page quietly forgetting it on reload.
+			let kept = false;
+			try { const text = JSON.stringify(message.data); if (text.length <= STORE_LIMIT) { localStorage.setItem(storeKey, text); kept = true; } } catch {}
+			if (!kept && !storeWarned) say("This page tried to save more than the viewer keeps (about 2 MB, or the browser's storage is full). What it saved before stays; the newer state is lost on reload.");
+			storeWarned = !kept;
+		}
+		else if (message.type === "pv-present") { if (page.kind === "deck" && !document.fullscreenElement) present(true); }
 		// Only after the reader pressed "Add note": a page cannot open the note box with words of its choosing.
 		else if (message.type === "pv-note-target") { if (!noting) return; setNoting(false); compose(message); }
 		else if (message.type === "pv-note-cancel") setNoting(false);
@@ -258,9 +283,9 @@ const VIEWER_JS = String.raw`
 			if (["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "PageDown", "PageUp", " ", "Home", "End"].includes(event.key)) { event.preventDefault(); send({ type: "pv-key", key: event.key }); }
 		}
 	});
-	function present() {
+	function present(quiet) {
 		// Full screen shows the frame alone: no tool bar over the slides. Esc leaves.
-		(frame.requestFullscreen ? frame.requestFullscreen() : Promise.reject()).then(() => frame.focus(), () => say("Full screen is not available here"));
+		(frame.requestFullscreen ? frame.requestFullscreen() : Promise.reject()).then(() => frame.focus(), () => { if (!quiet) say("Full screen is not available here"); });
 	}
 	function setSmall(small) {
 		$("bar").classList.toggle("is-small", small);
@@ -274,7 +299,7 @@ const VIEWER_JS = String.raw`
 	setSmall(small);
 	$("hide").addEventListener("click", () => { small = !small; setSmall(small); try { localStorage.setItem("pv-bar:" + page.kind, small ? "small" : "full"); } catch {} if (small) $("panel").hidden = true; });
 	$("present").hidden = page.kind !== "deck";
-	$("present").addEventListener("click", present);
+	$("present").addEventListener("click", () => present());
 
 	// The agent published a new version, answered a note, or deleted the page: follow it without a manual reload.
 	const events = new EventSource("/api/events?page=" + encodeURIComponent(page.id));
@@ -287,7 +312,7 @@ const VIEWER_JS = String.raw`
 		else renderVersions();
 	});
 	events.addEventListener("notes", async () => {
-		try { const fresh = await api("/api/page?page=" + encodeURIComponent(page.id)); notes = fresh.notes; listening = fresh.listening; renderNotes(); pins(); } catch {}
+		try { const fresh = await api("/api/page?page=" + encodeURIComponent(page.id)); notes = fresh.notes; listening = fresh.listening; homeless = fresh.homeless; renderNotes(); pins(); } catch {}
 	});
 	events.addEventListener("deleted", () => { $("status").style.color = "var(--red)"; $("status").textContent = "This page was deleted. The copy on screen is the last one loaded."; events.close(); });
 
@@ -305,7 +330,8 @@ export interface ViewerPage {
 	versions: { n: number; at: string; kept: boolean }[];
 	notes: unknown[];
 	/** Who a note left now would reach: the page's own session, another session in its project, or nobody. */
-	listening?: "owner" | "project" | null;
+	listening?: "owner" | "project" | "any" | null;
+	homeless?: boolean;
 }
 
 export function viewerCsp(nonce: string): string {

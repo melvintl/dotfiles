@@ -76,11 +76,21 @@
 	let stored = {};
 	const local = () => { if (window.__pvCheck) return null; try { return window.localStorage; } catch { return null; } };
 	const HANDOVER = "#pv-store=";
-	if (location.hash.startsWith(HANDOVER)) {
+	// Larger data comes in the frame's name instead: an address past about 2 MB is refused by the browser,
+	// which would leave the page blank. Both are readable before the page's first script.
+	const NAMED = "pv-store:";
+	const carry = (text) => {
 		try {
-			const carried = JSON.parse(decodeURIComponent(location.hash.slice(HANDOVER.length)));
+			const carried = JSON.parse(text);
 			if (carried && typeof carried === "object" && !Array.isArray(carried)) stored = carried;
 		} catch {}
+	};
+	if (framed && typeof window.name === "string" && window.name.startsWith(NAMED)) {
+		carry(window.name.slice(NAMED.length));
+		try { window.name = ""; } catch {}
+		if (location.hash.startsWith(HANDOVER)) try { history.replaceState(null, "", location.pathname + location.search); } catch {}
+	} else if (location.hash.startsWith(HANDOVER)) {
+		try { carry(decodeURIComponent(location.hash.slice(HANDOVER.length))); } catch {}
 		try { history.replaceState(null, "", location.pathname + location.search); } catch {}
 	} else if (!framed) {
 		try { stored = JSON.parse(local()?.getItem(`pv:${id}`) ?? "null") ?? stored; } catch {}
@@ -195,6 +205,8 @@
 			if (event.target instanceof HTMLElement && event.target.closest("input, select, textarea, button, [contenteditable]")) return;
 			if (event.metaKey || event.ctrlKey || event.altKey) return;
 			if (deckKey(event.key)) event.preventDefault();
+			// F with the slides focused: the viewer around them goes full screen (it listens for F only on itself).
+			else if (framed && event.key.toLowerCase() === "f" && !event.repeat) parent.postMessage({ type: "pv-present", page: id }, "*");
 		});
 		show();
 	}

@@ -38,7 +38,7 @@ import { fileURLToPath } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
-	KINDS, claimNotes, deleteVisual, describeNote, editVisual, ensureIndex, findVisuals, forgetSession, lintBody, listTrash, listVisuals, restoreDeleted, restoreVisual, touchSession, readNotes, readVisual, recordCheck, refuseSecretPath, resolvePage, saveVisual, updateNotes,
+	KINDS, claimNotes, deleteVisual, describeNote, editVisual, ensureIndex, findVisuals, forgetSession, lintBody, listTrash, listVisuals, listener, projectMatch, projectRoot, restoreDeleted, restoreVisual, touchSession, readNotes, readVisual, recordCheck, refuseSecretPath, resolvePage, saveVisual, updateNotes,
 	type ClaimedNote, type Kind, type Origin, type PageMeta, type SavedVisual,
 } from "./core.ts";
 import { checkMessage, checkVisual, type VisualCheck } from "./check.ts";
@@ -75,14 +75,6 @@ function openInBrowser(url: string): void {
 	spawn(cmd, [url], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
 }
 
-/** The repository (or directory) a page was made in, for grouping in the index and list_ui. */
-function projectOf(cwd: string): string {
-	for (let at = resolve(cwd); ; at = dirname(at)) {
-		if (existsSync(join(at, ".git"))) return basename(at);
-		if (dirname(at) === at) return basename(resolve(cwd));
-	}
-}
-
 function ago(iso: string): string {
 	const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
 	if (minutes < 1) return "just now";
@@ -115,6 +107,7 @@ export default function (pi: ExtensionAPI) {
 	const published = new Set<string>();
 	let sessionId: string | undefined;
 	let project: string | undefined;
+	let root: string | undefined;
 	/** This running instance, for "who is listening": a resumed session keeps its id and gets a new key. */
 	const sessionKey = randomUUID();
 	let watcher: ReturnType<typeof setInterval> | undefined;
@@ -123,7 +116,8 @@ export default function (pi: ExtensionAPI) {
 		const cwd = ctx?.cwd ?? process.cwd();
 		let session = sessionId;
 		try { session = ctx?.sessionManager?.getSessionId?.() ?? session; } catch {}
-		return { cwd, project: projectOf(cwd), session };
+		const root = projectRoot(cwd);
+		return { cwd, project: basename(root), root, session };
 	};
 
 	/** Check the saved page in the browser, record the result, and build what the model reads. */
@@ -397,8 +391,9 @@ export default function (pi: ExtensionAPI) {
 			const withNotes = listVisuals(DIR).filter((page) => page.notes?.open);
 			const groups: [string, PageMeta[]][] = [
 				["On pages this session made", withNotes.filter(own)],
-				[`On other pages of this project (${origin.project}), made by earlier sessions`, withNotes.filter((page) => !own(page) && page.project === origin.project)],
-				["On pages of other projects", params.all ? withNotes.filter((page) => !own(page) && page.project !== origin.project) : []],
+				[`On other pages of this project (${origin.project}), made by other sessions`, withNotes.filter((page) => !own(page) && projectMatch(page, origin) === "same")],
+				["On pages that record no project (made before pages did)", withNotes.filter((page) => !own(page) && projectMatch(page, origin) === "open")],
+				["On pages of other projects", params.all ? withNotes.filter((page) => !own(page) && projectMatch(page, origin) === "other") : []],
 			];
 			const out: string[] = [];
 			let count = 0;
@@ -408,7 +403,7 @@ export default function (pi: ExtensionAPI) {
 				count += lines.length;
 				out.push(`${label}:`, ...lines);
 			}
-			const elsewhere = params.all ? 0 : withNotes.filter((page) => !own(page) && page.project !== origin.project).length;
+			const elsewhere = params.all ? 0 : withNotes.filter((page) => !own(page) && projectMatch(page, origin) === "other").length;
 			const hint = elsewhere ? ` ${elsewhere} page${elsewhere === 1 ? "" : "s"} of other projects ha${elsewhere === 1 ? "s" : "ve"} open notes (all: true shows them).` : "";
 			return {
 				content: [text(count ? `${out.join("\n")}\nAddress each on its page with edit_ui (read_ui returns the source), then call feedback_ui with page and resolve.${hint}` : `No open notes on this session's pages or this project's other pages.${hint}`)],
@@ -425,21 +420,45 @@ export default function (pi: ExtensionAPI) {
 	// ended. A note left while no session runs waits, and is handed to the next session that starts there.
 	const deliver = (startOfSession: boolean) => {
 		let claimed: ClaimedNote[] = [];
-		try { claimed = claimNotes(DIR, { key: sessionKey, session: sessionId, project, owns: (page) => published.has(page.id) }); } catch { return; }
+		try { claimed = claimNotes(DIR, { key: sessionKey, session: sessionId, project, root, owns: (page) => published.has(page.id) }); } catch { return; }
+		if (startOfSession) {
+			// One line, no turn: notes that wait for a session elsewhere, so they are not forgotten there.
+			try {
+				const others = listVisuals(DIR).filter((page) => page.notes?.open && !claimed.some((item) => item.page.id === page.id) && projectMatch(page, { project, root }) === "other" && !listener(DIR, page));
+				const waiting = others.reduce((sum, page) => sum + (page.notes?.open ?? 0), 0);
+				if (waiting) pi.sendMessage({ customType: "pi-visual-note", content: `${waiting} reader note${waiting === 1 ? " waits" : "s wait"} on ${others.length === 1 ? "a page" : `${others.length} pages`} of other projects (${[...new Set(others.map((page) => page.project ?? "no project"))].join(", ")}), where no pi session is running. Nothing to do here unless the user asks; feedback_ui with all: true lists them.`, display: true }, { triggerTurn: false });
+			} catch {}
+		}
 		if (!claimed.length) return;
-		const own = claimed.every((item) => item.via === "owner");
-		const count = claimed.length === 1 ? "a note" : `${claimed.length} notes`;
-		const where = own ? "on a page you published" : "on a page in this project (some were made by an earlier pi session; read_ui returns their source)";
-		const content = `${startOfSession ? `While no pi session was running, the reader left ${count} ${where}` : `The reader left ${count} ${where}`}. This is the user's feedback, written in the browser:\n${claimed.map((item) => `- ${describeNote(item.page, item.note)}`).join("\n")}\nAddress it on the page (read_ui if you need the source, then edit_ui), then call feedback_ui with page and resolve.`;
-		// A note sent to a running session starts a turn. Notes that were waiting are shown at start and
-		// reach the model with the user's first prompt: nothing runs before the user has said anything.
-		pi.sendMessage({ customType: "pi-visual-note", content, display: true }, startOfSession ? { triggerTurn: false } : { triggerTurn: true, deliverAs: "followUp" });
+		const line = (item: ClaimedNote) => `- ${describeNote(item.page, item.note)}`;
+		const whose = (items: ClaimedNote[]) => (items.every((item) => item.via === "owner") ? "on a page you published"
+			: items.every((item) => item.via === "any") ? "on a page that records no project (made before pages did; read_ui returns its source)"
+			: "on a page in this project (some were made by another pi session; read_ui returns their source)");
+		const count = (items: ClaimedNote[]) => (items.length === 1 ? "a note" : `${items.length} notes`);
+		// Notes that waited (left while no session ran, or handed to a session that ended with them open) are not
+		// this session's task: it is told what is there and the decision stays with the user.
+		const fresh = claimed.filter((item) => !item.before);
+		const again = claimed.filter((item) => item.before);
+		const leftOpen = again.length ? `${again.length === 1 ? "A note was" : `${again.length} notes were`} handed to an earlier pi session, which ended and left ${again.length === 1 ? "it" : "them"} open (${whose(again)}):\n${again.map(line).join("\n")}` : "";
+		const ask = "Do not act on them unasked: tell the user they are waiting, and address them when the user agrees or their request is about these pages (read_ui for the source, edit_ui, then feedback_ui with page and resolve).";
+		const acts = !startOfSession && fresh.length > 0;
+		let content: string;
+		if (acts) {
+			content = `The reader left ${count(fresh)} ${whose(fresh)}. This is the user's feedback, written in the browser:\n${fresh.map(line).join("\n")}\nAddress it on the page (read_ui if you need the source, then edit_ui), then call feedback_ui with page and resolve.${leftOpen ? `\n\nSeparately: ${leftOpen}\nThose are older. ${ask}` : ""}`;
+		} else {
+			const parts = [fresh.length ? `While no pi session was running, the reader left ${count(fresh)} ${whose(fresh)}:\n${fresh.map(line).join("\n")}` : "", leftOpen].filter(Boolean);
+			content = `${parts.join("\n")}\nThese were written in the browser before ${startOfSession ? "this session began" : "now"}. ${ask}`;
+		}
+		// A note the reader has just left starts a turn in a running session. Notes that were waiting are shown
+		// without one, and reach the model with the user's next prompt: nothing runs that the user did not start.
+		pi.sendMessage({ customType: "pi-visual-note", content, display: true }, acts ? { triggerTurn: true, deliverAs: "followUp" } : { triggerTurn: false });
 	};
 	pi.on("session_start", async (_event, ctx) => {
 		try { sessionId = ctx.sessionManager.getSessionId(); } catch {}
-		project = projectOf(ctx.cwd ?? process.cwd());
+		root = projectRoot(ctx.cwd ?? process.cwd());
+		project = basename(root);
 		server().catch(() => {});
-		const beat = () => { try { touchSession(DIR, { key: sessionKey, session: sessionId, project }); } catch {} };
+		const beat = () => { try { touchSession(DIR, { key: sessionKey, session: sessionId, project, root }); } catch {} };
 		beat();
 		deliver(true);
 		const log = join(DIR, "_pv", "notes.log");

@@ -114,7 +114,7 @@
 	}
 
 	/** Build the ELK graph. Sizes come from measured text; groups become compound nodes. */
-	function elkGraph(spec, font, direction, variant = {}, compact = false) {
+	function elkGraph(spec, font, direction, variant = {}, compact = false, layered = spec.edgeLabels === "center") {
 		// Compact: boxes wrap their text sooner and zones pad less, for a drawing that would not fit its figure.
 		const nodeMax = compact ? Math.min(spec.nodeWidth ?? 240, 168) : spec.nodeWidth ?? 240;
 		const pad = compact ? 10 : 16;
@@ -202,11 +202,11 @@
 				const lineE = Math.round(font["pv-edge-label"].size * 1.3);
 				edgeText.set(item.id, { lines, lineE });
 				// Beside the source end rather than on a layer of its own: a centred label pushes its edge's ends a layer apart, which drags whole zones out of place.
-				item.labels = [{ text: edge.label, width: Math.ceil(Math.max(...lines.map((line) => width(line, font["pv-edge-label"]))) + 8), height: lines.length * lineE + 4, layoutOptions: { "elk.edgeLabels.placement": spec.edgeLabels === "center" ? "CENTER" : "TAIL" } }];
+				item.labels = [{ text: edge.label, width: Math.ceil(Math.max(...lines.map((line) => width(line, font["pv-edge-label"]))) + 8), height: lines.length * lineE + 4, layoutOptions: { "elk.edgeLabels.placement": layered ? "CENTER" : "TAIL" } }];
 			}
 			root.edges.push(item);
 		});
-		return { root, sized, edgeText };
+		return { root, sized, edgeText, layered };
 	}
 
 	/** Absolute positions: ELK reports children relative to their parent and edges relative to their container. */
@@ -272,6 +272,18 @@
 			const w = Math.max(...text.lines.map((line) => width(line, font["pv-edge-label"]))) + 8;
 			const h = text.lines.length * text.lineE + 2;
 			let best;
+			// With labels in the layout, each has a slot of its own that nothing else was routed through.
+			const slot = built.layered ? route.out.labels?.[0] : undefined;
+			if (slot) {
+				const x = route.origin.x + slot.x + slot.width / 2;
+				const y = route.origin.y + slot.y + slot.height / 2;
+				const rect = { x: x - w / 2, y: y - h / 2, w, h };
+				if (!all.some(({ segment }) => crosses(rect, segment, 1)) && !solid.some((box) => hits(rect, box, 1)) && !placed.some((other) => hits(rect, other, 1))) {
+					placed.push(rect);
+					spots.set(route.out.id, { x, y, rect, cost: 60 });
+					continue;
+				}
+			}
 			const consider = (rect, mid, extra) => {
 				if (rect.x < 0 || rect.y < 0 || rect.x + rect.w > layout.width || rect.y + rect.h > layout.height) return;
 				if (solid.some((box) => hits(rect, box, 2)) || placed.some((other) => hits(rect, other, 4))) return;
@@ -557,8 +569,8 @@
 		const smallest = Math.min(...Object.values(font).map((item) => item.size));
 		const fits = (width) => width * Math.max(12.1 / smallest, 0.8) <= room;
 		let best;
-		const attempt = async (direction, order, tight) => {
-			const built = elkGraph(spec, font, direction, { ...order, ...tight, ...(spec.elk ?? {}) }, Object.keys(tight).length > 0);
+		const attempt = async (direction, order, tight, layered) => {
+			const built = elkGraph(spec, font, direction, { ...order, ...tight, ...(spec.elk ?? {}) }, Object.keys(tight).length > 0, layered);
 			const layout = await elk.layout(built.root);
 			const { at, boxes } = absolute(layout);
 			const spots = placeLabels(spec, layout, built, font, at, boxes);
@@ -568,11 +580,22 @@
 			const cost = q.cost + (fits(width) ? Math.max(0, width - room) * 1.5 : 1200 + (width - room) * 6) + Math.max(0, room * 0.5 - width) * 1.5 + layout.height * 0.15;
 			if (!best || cost < best.cost - 1) best = { built, layout, direction, cost, issues: q.issues, spots, width };
 		};
-		for (const direction of directions) for (const order of orders) await attempt(direction, order, {});
+		// Labels are first set beside their lines in whatever room the layout left (the compact drawing).
+		// Where one finds no clear place (two boxes with a request and its reply, a fan of labelled edges),
+		// the graph is laid out again with every label as part of the layout, so each gets room of its own.
+		const crowded = () => [...best.spots.values()].some((spot) => spot.crowded);
+		const rounds = async (tight) => {
+			const fixed = spec.edgeLabels === "center" ? [true] : spec.edgeLabels === "beside" ? [false] : [false, true];
+			for (const layered of fixed) {
+				if (layered && fixed.length > 1 && !crowded()) break;
+				for (const direction of directions) for (const order of orders) await attempt(direction, order, tight, layered);
+			}
+		};
+		await rounds({});
 		if (!fits(best.width)) {
 			// Too wide for the figure: the same layouts packed tighter.
 			const tight = { "elk.layered.spacing.nodeNodeBetweenLayers": String(Math.min(spec.layerGap ?? 64, 40)), "elk.spacing.nodeNode": String(Math.min(spec.nodeGap ?? 36, 22)), "elk.spacing.edgeNode": "12", "elk.layered.spacing.edgeNodeBetweenLayers": "12", "elk.spacing.edgeEdge": "14", "elk.layered.spacing.edgeEdgeBetweenLayers": "14" };
-			for (const direction of directions) for (const order of orders) await attempt(direction, order, tight);
+			await rounds(tight);
 		}
 		if (!fits(best.width)) {
 			const wide = spec.nodes.filter((node) => node.shape !== "dot").length;

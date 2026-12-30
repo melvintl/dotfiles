@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-	StaleBaseError, addNote, applyEdits, deleteVisual, lintBody, listTrash, liveSessions, touchSession, readVersion, recordCheck, restoreDeleted, restoreVisual, describeNote, editVisual, ensureIndex, findVisuals, listPages, listVisuals, pinVisual, readNotes, readVisual,
+	StaleBaseError, addNote, applyEdits, claimNotes, listener, projectRoot, deleteVisual, lintBody, listTrash, liveSessions, touchSession, readVersion, recordCheck, restoreDeleted, restoreVisual, describeNote, editVisual, ensureIndex, findVisuals, listPages, listVisuals, pinVisual, readNotes, readVisual,
 	refuseSecretPath, resolvePage, resolveRequest, saveVisual, slugify, updateNotes, validate, versionFile,
 } from "../core.ts";
 import { DARK_TOKENS, LIGHT_TOKENS, TEXT_TOKENS } from "../shell.ts";
@@ -260,12 +260,58 @@ export async function run(): Promise<void> {
 	const rankIndex = readFileSync(join(r2Rank, "index.html"), "utf8");
 	check(/class="thumb is-blank"[^>]*><b>C<\/b><span>explainer<\/span>/.test(rankIndex), "a page with no thumbnail shows its first letter and kind in the index, not an empty box");
 
+	// E3-2, A3-4, P3-2: a project is a repository, by full path; a worktree belongs to its repository.
+	const r3Repo = join(tempDir("repo-a"), "shop");
+	const r3Twin = join(tempDir("repo-b"), "shop");
+	const r3Tree = join(tempDir("trees"), "shop-fix");
+	for (const made of [join(r3Repo, ".git", "worktrees", "shop-fix"), join(r3Twin, ".git"), join(r3Tree, "src")]) mkdirSync(made, { recursive: true });
+	writeFileSync(join(r3Repo, ".git", "worktrees", "shop-fix", "commondir"), "../..\n");
+	writeFileSync(join(r3Tree, ".git"), `gitdir: ${join(r3Repo, ".git", "worktrees", "shop-fix")}\n`);
+	const r3Root = projectRoot(r3Repo);
+	check(projectRoot(join(r3Tree, "src")) === r3Root && projectRoot(r3Twin) !== r3Root && projectRoot(join(r3Twin)).endsWith("shop"), "a worktree resolves to its repository, and two repositories with one folder name are two projects", { tree: projectRoot(join(r3Tree, "src")), repo: r3Root, twin: projectRoot(r3Twin) });
+	const r3Notes = tempDir("notes-projects");
+	const r3InTree = saveVisual(r3Notes, { title: "Made in a worktree", html: "<p>x</p>", origin: { cwd: r3Tree, project: "shop", session: "gone-1" } });
+	addNote(r3Notes, r3InTree.id, { text: "from the worktree page" });
+	check(claimNotes(r3Notes, { key: "twin", session: "t", project: "shop", root: projectRoot(r3Twin) }).length === 0, "a session in another repository with the same folder name is not given the note");
+	rmSync(r3Tree, { recursive: true, force: true });
+	const r3Main = claimNotes(r3Notes, { key: "main", session: "m", project: "shop", root: r3Root });
+	check(r3Main.length === 1 && r3Main[0].via === "project" && r3Main[0].before === undefined, "a session in the main checkout is given a note on a page made in a worktree, after the worktree is removed", r3Main.map((item) => item.via));
+	// P3-4a (mutation N8): a peer that asks first does not take a note while the page's own session is running.
+	const r3Owned = saveVisual(r3Notes, { title: "Owner is running", html: "<p>x</p>", origin: { cwd: r3Repo, project: "shop", session: "owner-1" } });
+	touchSession(r3Notes, { key: "owner-key", session: "owner-1", project: "shop", root: r3Root });
+	touchSession(r3Notes, { key: "peer-key", session: "peer-1", project: "shop", root: r3Root });
+	addNote(r3Notes, r3Owned.id, { text: "for the owner" });
+	const r3Peer = claimNotes(r3Notes, { key: "peer-key", session: "peer-1", project: "shop", root: r3Root });
+	check(r3Peer.every((item) => item.page.id !== r3Owned.id), "a project peer asking first does not take a note while the session that made the page is running", r3Peer.map((item) => item.page.id));
+	const r3Taken = claimNotes(r3Notes, { key: "owner-key", session: "owner-1", project: "shop", root: r3Root });
+	check(r3Taken.length === 1 && r3Taken[0].via === "owner", "the session that made the page takes it");
+	// P3-4b: handed to a session that then ended, the note is handed on, marked as handed over before.
+	check(claimNotes(r3Notes, { key: "peer-key", session: "peer-1", project: "shop", root: r3Root }).length === 0, "while that session runs, nobody else is handed the note again");
+	rmSync(join(r3Notes, "_pv", "sessions", "owner-key.json"));
+	const r3Again = claimNotes(r3Notes, { key: "peer-key", session: "peer-1", project: "shop", root: r3Root });
+	check(r3Again.length === 1 && r3Again[0].before?.session === "owner-1" && r3Again[0].via === "project", "once it has ended with the note open, the note is handed on and says it was handed over before", r3Again.map((item) => item.before));
+	// P3-1: a page that records no project is nobody's: any session takes its note.
+	const r3Bare = "2025-01-02-0900-bare";
+	writeFileSync(join(r3Notes, `${r3Bare}.html`), "<!doctype html><html><head><title>Bare</title></head><body><main><p>old</p></main></body></html>");
+	addNote(r3Notes, r3Bare, { text: "on a bare page" });
+	const r3Any = claimNotes(r3Notes, { key: "peer-key", session: "peer-1", project: "shop", root: r3Root });
+	check(r3Any.length === 1 && r3Any[0].via === "any" && listener(r3Notes, listVisuals(r3Notes).find((page) => page.id === r3Bare)!) !== undefined, "a note on a page with no project goes to any running session", r3Any.map((item) => item.via));
+
 	// P2-4: the trash can be listed and a page brought r2Back.
 	const binned = deleteVisual(r2Rank, "Queue notes");
 	check(listTrash(r2Rank).some((item) => item.id === binned.id) && !existsSync(join(r2Rank, `${binned.id}.html`)), "a deleted page is listed in the trash");
 	const r2Back = restoreDeleted(r2Rank, "queue");
 	check(r2Back.id === binned.id && existsSync(join(r2Rank, `${binned.id}.html`)) && listVisuals(r2Rank).some((page) => page.id === binned.id && page.version === 1) && listTrash(r2Rank).length === 0, "and restoreDeleted puts it back with its history");
 	await rejects(() => restoreDeleted(r2Rank, "queue"), /no deleted page matches/, "restoring something that is not in the trash says what is");
+	const r3Hist = tempDir("trash-history");
+	writeFileSync(join(r3Hist, "rows.csv"), `a,b\n${"1,2\n".repeat(400)}`);
+	const r3Page = saveVisual(r3Hist, { title: "Has history", html: "<p>one</p>", files: [{ path: join(r3Hist, "rows.csv") }] });
+	editVisual(r3Hist, { page: r3Page.id, baseVersion: 1, edits: [{ old_text: "one", new_text: "two" }] });
+	addNote(r3Hist, r3Page.id, { text: "keep me" });
+	deleteVisual(r3Hist, r3Page.id);
+	restoreDeleted(r3Hist, "history");
+	const r3After = listVisuals(r3Hist).find((page) => page.id === r3Page.id);
+	check(r3After?.version === 2 && r3After.versions.length === 2 && (readVersion(r3Hist, r3Page.id, 1) ?? "").includes("one") && readNotes(r3Hist, r3Page.id)[0]?.text === "keep me" && Object.keys(r3After.versions[1].files ?? {}).join() === "rows.csv", "a restored page comes back with its versions, its notes and its files", { version: r3After?.version, notes: readNotes(r3Hist, r3Page.id).length, files: r3After?.versions[1].files });
 
 	// A2-8: source slips the browser forgives.
 	const r2Lint = lintBody('<figure id="f"></figure><div id="f"><p>dup<div><script>const s = "<div>";</script>');

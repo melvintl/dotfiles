@@ -131,6 +131,19 @@ export async function run(): Promise<void> {
 		}
 	}
 	check(labelCount >= 20 && struck.length === 0, `no edge runs through any of the ${labelCount} edge labels pv.graph placed`, struck);
+	// A3-1: a class of ordinary graphs, most with replies (the reviewer's eight and eight more), each as written
+	// and with the other direction. None may report an issue: where a label finds no clear place beside its
+	// line, pv.graph lays the graph out again with the labels as part of the layout.
+	const ordinary = JSON.parse(readFileSync(join(HERE, "fixtures", "graph", "ordinary.json"), "utf8")) as { name: string; spec: { direction?: string } }[];
+	const ordinaryBad: string[] = [];
+	for (const { name, spec } of ordinary) {
+		for (const direction of [spec.direction, spec.direction === "down" ? "right" : "down"]) {
+			const drawn = { ...spec, direction, label: `${name}.` };
+			const got = await page(`<p class="pv-lead"><strong>${name}.</strong> Each arrow is one message.</p><figure class="pv-figure"><div id="g"></div><figcaption>Each arrow is one message or transition named on it.</figcaption></figure><script>pv.graph("#g", ${JSON.stringify(drawn)});</script>`);
+			if (got.result.status !== "checked" || got.result.issues.length) ordinaryBad.push(`${name} (${direction ?? "direction not set"}): ${got.result.issues.join(" | ").slice(0, 260) || got.result.reason}`);
+		}
+	}
+	check(ordinaryBad.length === 0, `${ordinary.length} ordinary graphs with replies, each in two directions, pass the check`, ordinaryBad);
 	// A2-7, A2-8: what the browser blocks is reported in plain words with the fix, and source-level slips are issues.
 	const blocked = await page('<p>x</p><img src="shot.png" alt="a"><img src="https://example.invalid/a.png" alt="b"><link rel="stylesheet" href="https://example.invalid/a.css"><script src="https://example.invalid/a.js"></script><script>fetch("https://example.invalid/data.json").catch(() => {});</script>');
 	reports("blocked resources", blocked, /an image file is referenced but not attached.*shot\.png.*files: \[\{path/s, /a remote image is blocked.*pv-file:/s, /a stylesheet from outside the page.*<style>/s, /a script from a host that is not allowed.*libraries\.md/s, /the page tries to fetch from the network.*pv\.json/s);

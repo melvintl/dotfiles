@@ -141,7 +141,10 @@ export async function run(): Promise<void> {
 		await handlers.get("session_shutdown")!({}, ctx);
 		await postNote(id, "owner-has-gone");
 		const handed = await until(() => got(other.got, "owner-has-gone")[0], 8000);
-		check(Boolean(handed) && (handed!.options as { triggerTurn?: boolean }).triggerTurn === true && /earlier pi session/i.test(handed!.message.content), "after the authoring session ends, a note starts a turn in a session running in the same project, and says the page is not its own", handed?.message.content);
+		const [handedNew, handedOld = ""] = (handed?.message.content ?? "").split("Separately:");
+		check(Boolean(handed) && (handed!.options as { triggerTurn?: boolean }).triggerTurn === true && /The reader left a note on a page in this project \(some were made by another pi session/.test(handedNew) && handedNew.includes("owner-has-gone") && !handedNew.includes("for-the-owner"), "after the authoring session ends, a new note starts a turn in a session running in the same project, and says the page is not its own", handed?.message.content);
+		// A3-3: notes the ended session had been given and left open are named as that, apart from the new one, and are not to be acted on unasked.
+		check(/handed to an earlier pi session, which ended and left them open/.test(handedOld) && handedOld.includes("for-the-owner") && !handedOld.includes("owner-has-gone") && /Do not act on them unasked: tell the user/.test(handedOld), "notes the ended session left open are listed apart from the new one, as older and not to be acted on unasked", handedOld.slice(0, 400));
 		check(got(sent, "owner-has-gone").length === 0, "and the ended session is not sent it");
 
 		// E2-7: a note left while no session runs waits, and the next session that starts in the project is told.
@@ -155,12 +158,34 @@ export async function run(): Promise<void> {
 		await elsewhere.start();
 		await new Promise((done) => setTimeout(done, 2500));
 		check(got(elsewhere.got, "nobody-is-here").length === 0, "a session in another project is not given it");
+		// P3-2: it is told in one line, without a turn, that notes wait elsewhere.
+		const elsewhereLine = elsewhere.got.find((item) => /reader notes? waits? on .* of other projects/.test(item.message.content));
+		check(Boolean(elsewhereLine) && (elsewhereLine!.options as { triggerTurn?: boolean }).triggerTurn === false && /feedback_ui with all: true/.test(elsewhereLine!.message.content), "but is told in one line at start, with no turn, that notes wait in another project", elsewhere.got.map((item) => item.message.content.slice(0, 160)));
 		await elsewhere.stop();
 		const later = await second("session-C", cwd);
 		await later.start();
 		const waiting = await until(() => got(later.got, "nobody-is-here")[0], 6000);
 		check(Boolean(waiting) && (waiting!.options as { triggerTurn?: boolean }).triggerTurn !== true, "the next session to start in the project receives the waiting note, without a turn being started for it", waiting?.options);
+		// A3-3: the start message tells new notes from ones an earlier session was handed and left open, and asks for neither to be acted on unasked.
+		const [startNew = "", startOld = ""] = (waiting?.message.content ?? "").split(/\n(?=\d+ notes were handed|A note was handed)/);
+		check(/While no pi session was running, the reader left a note/.test(startNew) && startNew.includes("nobody-is-here") && !startNew.includes("owner-has-gone") && /handed to an earlier pi session, which ended and left/.test(startOld) && startOld.includes("owner-has-gone") && /Do not act on them unasked: tell the user they are waiting/.test(startOld) && !/Address it on the page/.test(waiting?.message.content ?? ""), "the start message separates the note left while nothing ran from those an earlier session left open, and asks the model to tell the user", waiting?.message.content.slice(0, 700));
+		// A3-3: the viewer no longer says "handed to a pi session" once that session has gone.
 		await later.stop();
+		const stale = await (await fetch(`http://localhost:${port}/api/page?page=${encodeURIComponent(id)}`, { headers: { "sec-fetch-site": "same-origin" } })).json() as { listening: string | null; notes: { text: string; delivered?: { held?: boolean } }[] };
+		check(stale.listening === null && stale.notes.find((note) => note.text === "nobody-is-here")?.delivered?.held === false, "once the session a note was handed to has ended, the page API says nobody holds it", stale.notes.map((note) => note.delivered));
+
+		// P3-1: a page made before pages recorded a project (a bare .html file) has no session to wait for: a running session is given its note.
+		const oldId = "2025-01-02-0900-old-page";
+		writeFileSync(join(dir, `${oldId}.html`), "<!doctype html><html><head><title>Old page</title></head><body><main><h1>Old page</h1><p>Made before the upgrade.</p></main></body></html>");
+		const anyone = await second("session-E", otherProject);
+		await anyone.start();
+		check(await postNote(oldId, "on-an-old-page") === 200, "a note on a page made before the upgrade is accepted");
+		const oldNote = await until(() => got(anyone.got, "on-an-old-page")[0], 8000);
+		check(Boolean(oldNote) && /records no project/.test(oldNote!.message.content), "and a running session is told, whatever its project, and that the page records no project", anyone.got.map((item) => item.message.content.slice(0, 200)));
+		check(/On pages that record no project/.test(textOf(await anyone.call("feedback_ui", {}))), "feedback_ui lists it without all: true");
+		await anyone.call("feedback_ui", { page: oldId, resolve: [{ id: "n1" }] });
+		await anyone.stop();
+		await call("delete_ui", { page: oldId });
 		await handlers.get("session_start")!({}, ctx);
 		for (const note of ["n2", "n3", "n4", "n5", "n6", "n7"]) await call("feedback_ui", { page: id, resolve: [{ id: note }] }).catch(() => {});
 		await call("delete_ui", { page: kanji.details.id });

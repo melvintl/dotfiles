@@ -28,7 +28,7 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addNote, deleteVisual, listener, listVisuals, pinVisual, readNotes, readVersion, resolveRequest, updateNotes, versionFile } from "./core.ts";
+import { addNote, deleteVisual, listener, listVisuals, liveSessions, pinVisual, projectMatch, readNotes, readVersion, resolveRequest, updateNotes, versionFile } from "./core.ts";
 import { viewerCsp, viewerHtml } from "./viewer.ts";
 
 const HOST = "127.0.0.1";
@@ -119,11 +119,15 @@ export function createApp(dir: string, port: number, options: ServeOptions = {})
 	const pageView = (id: string) => {
 		const meta = pageFor(id);
 		if (!meta) return undefined;
+		const live = liveSessions(dir);
 		return {
 			id: meta.id, name: meta.name, title: meta.title, version: meta.version, kind: meta.kind,
 			versions: meta.versions.map((entry) => ({ n: entry.n, at: entry.at, kept: Boolean(versionFile(dir, id, entry.n)) })),
-			notes: meta.legacy ? [] : readNotes(dir, id),
-			listening: listener(dir, meta)?.via ?? null,
+			// `held` says whether the session a note was handed to is still running: if not, the note is waiting again.
+			notes: meta.legacy ? [] : readNotes(dir, id).map((note) => (note.delivered ? { ...note, delivered: { ...note.delivered, held: live.some((item) => item.key === note.delivered?.key) } } : note)),
+			listening: listener(dir, meta, live)?.via ?? null,
+			// Whether the page records a project: without one, any session takes its notes.
+			homeless: projectMatch(meta, {}) === "open",
 		};
 	};
 
