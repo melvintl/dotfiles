@@ -1,370 +1,195 @@
-/** Best-effort browser feedback using Chrome's CDP pipe. No npm dependency or user profile. */
+/**
+ * Browser check and finishing step, using Chrome's CDP pipe. No npm dependency,
+ * no debugging port, never the user's profile.
+ *
+ * One run does four things:
+ *   1. loads the page online at 1280px, inspects it and collects what it drew
+ *      (pv.graph layouts, Mermaid SVG, the CDN scripts it loaded);
+ *   2. writes those back into the saved file, so it draws without a network;
+ *   3. loads the finished file with the network cut, at 1024px in the light
+ *      palette (notes) and at 1280px in the dark one (issues and images);
+ *   4. returns grouped issues, runtime errors first, and images of the page as
+ *      the reader sees it.
+ *
+ * Whenever a browser ran there is a report. A page that hangs, opens a dialog,
+ * navigates away or never renders a diagram gets an issue naming the cause.
+ * "skipped" means no browser ran at all.
+ */
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Readable, Writable } from "node:stream";
+import { collectBaked, guardPage, hideProse, inspectContent, inspectGeometry, inspectLegibility, inspectPage, type Finding } from "./inspect.ts";
+import { BAKED_MARK, CDN_ORIGINS, jsonForScript } from "./shell.ts";
 
 export interface VisualCheck {
 	status: "checked" | "skipped";
-	/** Desktop (1280px) layout, drawing and content problems: fix these before delivery. */
+	/** Problems at 1280px, most serious first, repeats folded into one line each: fix these before delivery. */
 	issues: string[];
-	/** Phone-width (390px) findings: lower priority, the pages are read on a desktop. */
+	/** Lower priority: findings at 1024px and in the light/print palette, and what the page needs from the network. */
 	notes: string[];
-	/** First screen at 1280px, then the page with its prose hidden (figures only), in slices. */
+	/** Image files, in the order of `captions`. */
 	screenshots: string[];
+	/** What each image shows. */
+	captions: string[];
 	reason?: string;
 	skipKind?: "disabled" | "unavailable" | "cancelled" | "failed";
+	/** Page kind the content rules were chosen by. */
+	kind?: string;
+	/** True when the saved file drew everything with the network cut. */
+	selfContained?: boolean;
+	/** Addresses the page still asks for when viewed. */
+	network?: string[];
+	/** Small first-screen image for the index, when one was made. */
+	thumb?: string;
+	/** Time the check took. */
+	ms?: number;
 }
 
-type Reply = { id?: number; result?: any; error?: { message: string }; method?: string; params?: any };
-
-/** Runs inside the browser. Keep self-contained so its source can be evaluated through CDP. */
-function inspectPage() {
-	const issues: string[] = [];
-	const width = innerWidth;
-	const visible = (el: Element) => {
-		const style = getComputedStyle(el);
-		const rect = el.getBoundingClientRect();
-		if (style.display === "none" || style.visibility === "hidden" || !rect.width || !rect.height || el.closest('[aria-hidden="true"]')) return false;
-		let opacity = 1;
-		for (let parent: Element | null = el; parent; parent = parent.parentElement) opacity *= Number(getComputedStyle(parent).opacity);
-		return opacity > .01;
-	};
-	const name = (el: Element) => (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 60);
-	if (document.documentElement.scrollWidth > width + 2) issues.push("page overflows horizontally");
-	for (const el of document.querySelectorAll(".mermaid")) {
-		if (!el.querySelector("svg")) issues.push("Mermaid did not render");
-	}
-	for (const svg of document.querySelectorAll("svg")) {
-		if (!visible(svg) || svg.closest("[aria-hidden=true]")) continue;
-		const bounds = svg.getBoundingClientRect();
-		const labels = [...svg.querySelectorAll("text")].filter(visible);
-		if (labels.length && !svg.hasAttribute("aria-label") && !svg.hasAttribute("aria-labelledby") && !svg.querySelector("title")) {
-			issues.push("diagram needs an accessible name");
-		}
-		for (const label of labels) {
-			const rect = label.getBoundingClientRect();
-			const matrix = label.getScreenCTM();
-			const style = getComputedStyle(label);
-			const pixels = parseFloat(style.fontSize) * (matrix ? Math.hypot(matrix.a, matrix.b) : 1);
-			if (pixels < 12) issues.push(`label below 12px: "${name(label)}" (${pixels.toFixed(1)}px)`);
-			if (rect.left < bounds.left - 2 || rect.right > bounds.right + 2 || rect.top < bounds.top - 2 || rect.bottom > bounds.bottom + 2) {
-				issues.push(`label outside diagram: "${name(label)}"`);
-			}
-			const node = label.closest("g[data-pv-node]");
-			const shape = node?.querySelector("rect, ellipse");
-			if (shape) {
-				const box = shape.getBoundingClientRect();
-				if (rect.left < box.left || rect.right > box.right || rect.top < box.top || rect.bottom > box.bottom) issues.push(`label outside node: "${name(label)}"`);
-			}
-		}
-		// Avoid unbounded pair checks on large diagrams. This is feedback, not a layout proof.
-		for (let i = 0; i < Math.min(labels.length, 200); i++) {
-			const a = labels[i].getBoundingClientRect();
-			for (let j = i + 1; j < Math.min(labels.length, 200); j++) {
-				if (labels[i].contains(labels[j]) || labels[j].contains(labels[i])) continue;
-				const b = labels[j].getBoundingClientRect();
-				const x = Math.min(a.right, b.right) - Math.max(a.left, b.left);
-				const y = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-				if (x > 2 && y > Math.min(a.height, b.height) * .4) issues.push(`labels overlap: "${name(labels[i])}" / "${name(labels[j])}"`);
-			}
-		}
-	}
-	// Mermaid uses HTML labels unless htmlLabels:false. Surface clipping there too.
-	for (const label of document.querySelectorAll(".mermaid foreignObject")) {
-		const content = label.firstElementChild;
-		if (content && (content.scrollWidth > label.getBoundingClientRect().width + 2 || content.scrollHeight > label.getBoundingClientRect().height + 2)) issues.push("Mermaid HTML label is clipped, prefer htmlLabels:false");
-	}
-	for (const figure of document.querySelectorAll("figure.pv-figure")) {
-		if (!figure.querySelector("figcaption")) issues.push("figure needs a claim in its caption");
-	}
-	return [...new Set(issues)].slice(0, 30);
+export interface CheckOptions {
+	/** Directory for the images. Without it a temporary directory is used, and old ones are pruned. */
+	outDir?: string;
+	/** "all" (default), "first" (first screen only) or "none". */
+	captures?: "all" | "first" | "none";
+	/** Write baked drawings and inlined CDN scripts back into the file. Default true. */
+	finalize?: boolean;
 }
 
-/**
- * Runs inside the browser. Drawing defects that rendering alone does not reveal:
- * text sitting on a line or a box border, and lines that pass through a box they
- * do not start or end at (which reads as a relationship that does not exist).
- */
-function inspectGeometry() {
-	const issues: string[] = [];
-	const shown = (el: Element) => {
-		const style = getComputedStyle(el);
-		const rect = el.getBoundingClientRect();
-		if (style.display === "none" || style.visibility === "hidden" || (!rect.width && !rect.height)) return false;
-		for (let at: Element | null = el; at; at = at.parentElement) if (Number(getComputedStyle(at).opacity) <= .01) return false;
-		return !el.closest('[aria-hidden="true"], defs, marker, clipPath, mask, pattern, symbol');
-	};
-	const name = (el: Element) => (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 50);
-	const root = getComputedStyle(document.documentElement);
-	// The skill reserves --line and --muted for decoration (grids, subtle borders), so lines in those colours never count.
-	const decor = new Set(["--line", "--muted"].map((token) => {
-		const probe = document.createElement("i");
-		probe.style.color = root.getPropertyValue(token).trim();
-		document.body.append(probe);
-		const value = getComputedStyle(probe).color;
-		probe.remove();
-		return value;
-	}));
-	const stroked = (el: Element) => {
-		const style = getComputedStyle(el);
-		return style.stroke !== "none" && parseFloat(style.strokeWidth) > 0 && Number(style.strokeOpacity) > .1;
-	};
-	const decorative = (el: Element) => decor.has(getComputedStyle(el).stroke);
-	const filled = (el: Element) => {
-		const style = getComputedStyle(el);
-		return style.fill !== "none" && Number(style.fillOpacity) > .1 && !/rgba\(.*, 0\)$/.test(style.fill);
-	};
-	const sample = (el: SVGGeometryElement) => {
-		let length = 0;
-		try { length = el.getTotalLength(); } catch { return []; }
-		const matrix = el.getScreenCTM();
-		if (!length || !Number.isFinite(length) || !matrix) return [];
-		const step = Math.max(2, length / 500);
-		const points: DOMPoint[] = [];
-		for (let at = 0; at <= length; at += step) {
-			const p = el.getPointAtLength(at);
-			points.push(new DOMPoint(p.x, p.y).matrixTransform(matrix));
-		}
-		return points;
-	};
-	const inside = (p: DOMPoint, r: { left: number; right: number; top: number; bottom: number }, pad: number) => p.x > r.left + pad && p.x < r.right - pad && p.y > r.top + pad && p.y < r.bottom - pad;
-	for (const drawing of document.querySelectorAll("svg")) {
-		if (!shown(drawing) || drawing.parentElement?.closest("svg")) continue;
-		const bounds = drawing.getBoundingClientRect();
-		if (bounds.width < 120 || bounds.height < 60) continue;
-		const shapes = ([...drawing.querySelectorAll("path, line, polyline, polygon, rect, circle, ellipse")] as SVGGeometryElement[]).filter(shown);
-		const points = new Map(shapes.filter(stroked).map((shape) => [shape, sample(shape)]));
-		// A <line> reports a black fill it never paints, so only paths and polylines are judged by fill.
-		// An open path is a line whatever fill it inherits.
-		const isLine = (el: Element) => el.tagName === "line" || (el.tagName === "path" && (!filled(el) || !/z\s*$/i.test(el.getAttribute("d") ?? ""))) || (el.tagName === "polyline" && !filled(el));
-		// Text on a line. A label with a halo (paint-order stroke) or a Mermaid edge label may sit on its own edge, but not on a second line or a box border.
-		for (const label of ([...drawing.querySelectorAll("text")] as SVGTextElement[]).filter(shown).slice(0, 300)) {
-			if (!name(label)) continue;
-			const box = label.getBoundingClientRect();
-			const style = getComputedStyle(label);
-			const halo = (style.paintOrder.startsWith("stroke") && parseFloat(style.strokeWidth) >= 2) || Boolean(label.closest(".edgeLabel, .edgeLabels"));
-			const own = label.closest("g[data-pv-node], g.node, g.cluster");
-			let lines = 0;
-			let borders = 0;
-			for (const [shape, pts] of points) {
-				if (own?.contains(shape) || decorative(shape)) continue;
-				if (!pts.some((p) => inside(p, box, 1))) continue;
-				if (isLine(shape)) lines++;
-				else borders++;
-			}
-			if (borders || lines > (halo ? 1 : 0)) issues.push(`text sits on ${borders ? "a box border or outline" : "a line"}: "${name(label)}"`);
-		}
-		// Lines through boxes. Boxes are stroked and filled shapes that do not contain other boxes (so zones and lanes are skipped).
-		const area = bounds.width * bounds.height;
-		// Node dots in force graphs often have no outline, so filled circles count; rectangles need an outline (filled-only ones are bars or label backgrounds).
-		const candidates = shapes.filter((shape) => (/^(circle|ellipse)$/.test(shape.tagName) ? filled(shape) : /^(rect|polygon)$/.test(shape.tagName) && filled(shape) && stroked(shape)) && !shape.closest(".edgeLabel, .labelBkg, .cluster"))
-			.map((shape) => ({ shape, r: shape.getBoundingClientRect() }))
-			.filter(({ r }) => r.width >= 16 && r.height >= 12 && r.width * r.height < area * .12);
-		const boxes = candidates.filter((a) => !candidates.some((b) => b !== a && b.r.left >= a.r.left && b.r.right <= a.r.right && b.r.top >= a.r.top && b.r.bottom <= a.r.bottom && b.r.width * b.r.height < a.r.width * a.r.height));
-		for (const [shape, pts] of points) {
-			if (!isLine(shape) || pts.length < 3 || shape.closest("g[data-pv-node], g.node")) continue;
-			const ends = [pts[0], pts[pts.length - 1]];
-			// A closed loop (an orbit, a ring) is not a connector.
-			if (Math.hypot(ends[0].x - ends[1].x, ends[0].y - ends[1].y) < 3) continue;
-			for (const { shape: target, r } of boxes) {
-				if (ends.some((p) => inside(p, r, -8))) continue;
-				if (pts.filter((p) => inside(p, r, 4)).length < 2) continue;
-				// A dot centred on the line is a marker on it (a data point, a planet on its axis), not a crossing.
-				const cx = (r.left + r.right) / 2;
-				const cy = (r.top + r.bottom) / 2;
-				if (target.tagName !== "rect" && target.tagName !== "polygon" && pts.some((p) => Math.hypot(p.x - cx, p.y - cy) < 2.5)) continue;
-				const group = target.closest("g[data-pv-node], g.node");
-				// The box's own label, or for a dot the nearest text beside it.
-				const near = [...drawing.querySelectorAll("text")].map((t) => ({ t, b: t.getBoundingClientRect() }))
-					.map(({ t, b }) => ({ t, d: Math.hypot((b.left + b.right) / 2 - (r.left + r.right) / 2, (b.top + b.bottom) / 2 - (r.top + r.bottom) / 2) }))
-					.sort((a, b) => a.d - b.d)[0];
-				const label = group ? name(group) : near && near.d < Math.max(r.width, r.height) / 2 + 30 ? near.t : undefined;
-				// Unlabelled shapes are decoration, not nodes a reader could mistake for a relationship.
-				const said = typeof label === "string" ? label : label ? name(label) : "";
-				if (said) issues.push(`a line passes through a box it does not connect to: "${said}"`);
-			}
-		}
+type Reply = { id?: number; result?: any; error?: { message: string }; method?: string; params?: any; sessionId?: string };
+
+const PAGE_BUDGET_MS = 8000;
+const MAX_IMAGE_BYTES = 1_600_000;
+
+// ---- CDN cache ----------------------------------------------------------
+
+interface Cached { status: number; type: string; body: Buffer }
+
+/** A pinned URL (an exact x.y.z version) never changes, so it is cached for good; anything else for a day. */
+const pinned = (url: string) => /@\d+\.\d+\.\d+|\/\d+\.\d+\.\d+\//.test(url);
+
+async function cdnFetch(url: string, cacheDir: string): Promise<Cached> {
+	const key = createHash("sha1").update(url).digest("hex");
+	const bodyFile = join(cacheDir, `${key}.bin`);
+	const metaFile = join(cacheDir, `${key}.json`);
+	try {
+		const meta = JSON.parse(readFileSync(metaFile, "utf8"));
+		if (pinned(url) || Date.now() - meta.at < 86_400_000) return { status: meta.status, type: meta.type, body: readFileSync(bodyFile) };
+	} catch {}
+	const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(20_000) });
+	const cached: Cached = { status: response.status, type: response.headers.get("content-type") ?? "application/octet-stream", body: Buffer.from(await response.arrayBuffer()) };
+	if (response.ok) {
+		try {
+			mkdirSync(cacheDir, { recursive: true });
+			writeFileSync(bodyFile, cached.body);
+			writeFileSync(metaFile, JSON.stringify({ url, status: cached.status, type: cached.type, at: Date.now() }));
+		} catch {}
 	}
-	return [...new Set(issues)].slice(0, 20);
+	return cached;
 }
 
-/**
- * Runs inside the browser. Is the page a visual explanation at all? Flags
- * figures that are only text in boxes, pages without a drawing, prose-heavy
- * sections, failed Mermaid diagrams and blank areas a broken script leaves.
- */
-function inspectContent() {
-	const issues: string[] = [];
-	const shown = (el: Element) => {
-		const style = getComputedStyle(el);
-		const rect = el.getBoundingClientRect();
-		return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0 && !el.closest('[aria-hidden="true"]');
-	};
-	// Words with letters: numbers in data listings are not prose.
-	const words = (text: string) => text.trim().split(/\s+/).filter((word) => /\p{L}/u.test(word)).length;
-	const DRAWING = "svg, canvas, img, video, iframe, object";
-	const drawingsIn = (el: Element) => [...el.querySelectorAll(DRAWING)].filter((d) => {
-		const r = d.getBoundingClientRect();
-		return shown(d) && r.width >= 120 && r.height >= 60 && !d.parentElement?.closest("svg, button");
+/** Remove what earlier checks left in the temp directory: profiles of killed runs and old image directories. */
+function sweepTemp(): void {
+	try {
+		const root = tmpdir();
+		const mine = readdirSync(root).filter((name) => /^pi-visual-(chrome|check)-/.test(name)).map((name) => {
+			try { return { name, at: statSync(join(root, name)).mtimeMs }; } catch { return undefined; }
+		}).filter(Boolean) as { name: string; at: number }[];
+		const images = mine.filter((entry) => entry.name.startsWith("pi-visual-check-")).sort((a, b) => b.at - a.at);
+		const stale = [
+			...mine.filter((entry) => entry.name.startsWith("pi-visual-chrome-") && Date.now() - entry.at > 10 * 60_000),
+			...images.filter((entry, i) => i >= 3 || Date.now() - entry.at > 60 * 60_000),
+		];
+		for (const entry of stale) rmSync(join(root, entry.name), { recursive: true, force: true });
+	} catch {}
+}
+
+// ---- report -------------------------------------------------------------
+
+/** Fold findings into ordered lines: one line per group, with a count and the first few items. */
+export function foldFindings(findings: Finding[]): string[] {
+	const groups = new Map<string, { rank: number; items: string[]; advice?: string }>();
+	for (const [rank, group, item, advice] of findings) {
+		const entry = groups.get(group) ?? { rank, items: [], advice };
+		if (item && !entry.items.includes(item)) entry.items.push(item);
+		entry.rank = Math.min(entry.rank, rank);
+		groups.set(group, entry);
+	}
+	return [...groups.entries()].sort((a, b) => a[1].rank - b[1].rank).map(([group, { items, advice }]) => {
+		const shown = items.slice(0, 4).join("; ");
+		const more = items.length > 4 ? ` (+${items.length - 4} more)` : "";
+		const head = items.length > 1 ? `${items.length}× ${group}` : group;
+		return `${head}${shown ? `: ${shown}${more}` : ""}${advice ? `. Fix: ${advice}` : ""}`;
 	});
-	// HTML and CSS can draw too: a grid of cells, CSS bars, a timeline of markers. Count elements that are
-	// painted (fill, border or image) and hold at most three words; eight or more of them make a picture.
-	const painted = (el: Element) => {
-		const style = getComputedStyle(el);
-		const fill = style.backgroundColor !== "rgba(0, 0, 0, 0)" && style.backgroundColor !== "transparent";
-		const border = ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat((style as any)[`border${side}Width`]) > 0 && (style as any)[`border${side}Style`] !== "none");
-		return fill || border || style.backgroundImage !== "none";
-	};
-	const htmlGraphic = (el: Element) => {
-		let marks = 0;
-		for (const item of el.querySelectorAll("div, span, li, i, b, em, mark, output, td")) {
-			const r = item.getBoundingClientRect();
-			if (r.width < 4 || r.height < 4 || !shown(item) || item.closest("button, select, input, label, svg")) continue;
-			if (painted(item) && words((item as HTMLElement).innerText) <= 3 && ++marks >= 8) return true;
-		}
-		return false;
-	};
-	// Annotated specimens (a request, a record, code with callouts) and nested trees are visual forms the skill names.
-	const mono = (el: Element) => /mono|courier|consolas|menlo/i.test(getComputedStyle(el).fontFamily);
-	const specimen = (el: Element) => {
-		if (el.querySelector("pre, ul ul, ol ol, ul ol, ol ul, .pv-kpis, .pv-bar-row, meter, progress")) return true;
-		// Annotated lines: a line that starts with code and goes on to explain it (a request or record with callouts).
-		const annotated = [...el.querySelectorAll("code")].filter((code) => {
-			const line = code.parentElement;
-			const first = line && [...line.childNodes].find((n) => n.nodeType !== Node.TEXT_NODE || n.textContent?.trim());
-			return first === code && (line!.textContent ?? "").trim().length > (code.textContent ?? "").trim().length + 3;
-		});
-		if (annotated.length >= 3) return true;
-		// Mostly monospace text: a message, record or code excerpt laid out with callouts.
-		let all = 0;
-		let code = 0;
-		const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-		for (let t = walk.nextNode(); t; t = walk.nextNode()) {
-			const n = (t.textContent ?? "").trim().split(/\s+/).filter(Boolean).length;
-			all += n;
-			if (t.parentElement && mono(t.parentElement)) code += n;
-		}
-		return all > 0 && code / all >= .5;
-	};
-	const caption = (figure: Element) => (figure.querySelector("figcaption")?.textContent ?? figure.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 60);
+}
 
-	for (const error of document.querySelectorAll('svg[aria-roledescription="error"]')) {
-		const said = [...error.querySelectorAll("text")].map((t) => t.textContent ?? "").join(" ").trim().replace(/\s+/g, " ").slice(0, 60);
-		issues.push(`Mermaid could not parse a diagram (${said || "syntax error"}); a bare ; or # in a label is the usual cause`);
-	}
-	const figures = [...document.querySelectorAll("figure")].filter(shown);
-	for (const figure of figures) {
-		if (!drawingsIn(figure).length && !figure.querySelector("table, .mermaid, [data-pv-graph]") && !specimen(figure) && !htmlGraphic(figure)) {
-			issues.push(`figure has no drawing (no SVG, canvas or image), so it is text in boxes, not a picture: "${caption(figure)}"`);
-		}
-	}
-	const drawings = drawingsIn(document.body);
-	const htmlDrawn = [...document.querySelectorAll("figure, section, article, main, div")].some((el) => el.getBoundingClientRect().width >= 200 && htmlGraphic(el));
-	if (!drawings.length && !htmlDrawn && !document.querySelector("table, pre, meter, progress, .pv-kpis, .pv-bar-row")) issues.push("page has no drawing (SVG, canvas or image): nothing is explained by a picture");
-
-	// Drawn areas that show nothing: an SVG without visible marks, or a 2D canvas with no painted pixel.
-	for (const d of drawings) {
-		const r = d.getBoundingClientRect();
-		if (d instanceof SVGSVGElement && ![...d.querySelectorAll("path, line, polyline, polygon, rect, circle, ellipse, text, image, foreignObject")].some(shown)) issues.push(`a ${Math.round(r.width)}×${Math.round(r.height)} diagram is empty`);
-		if (d instanceof HTMLCanvasElement && d.width && d.height) {
-			let context: CanvasRenderingContext2D | null = null;
-			try { context = d.getContext("2d", { willReadFrequently: true }); } catch {}
-			if (context) {
-				const data = context.getImageData(0, 0, d.width, d.height).data;
-				let painted = false;
-				for (let i = 3; i < data.length && !painted; i += 4 * 97) painted = data[i] > 0;
-				if (!painted) issues.push(`a ${Math.round(r.width)}×${Math.round(r.height)} canvas is blank; its script probably failed`);
-			}
-		}
-	}
-	// Large empty boxes: a container sized for content that never arrived.
-	for (const el of document.body.querySelectorAll("main, section, article, figure, div")) {
-		const r = el.getBoundingClientRect();
-		if (r.width < 300 || r.height < 150 || !shown(el) || el.closest("svg")) continue;
-		if ((el as HTMLElement).innerText.trim() || el.textContent?.trim() || drawingsIn(el).length || el.querySelector("input, select, button, textarea")) continue;
-		if (getComputedStyle(el).backgroundImage !== "none") continue;
-		issues.push(`a ${Math.round(r.width)}×${Math.round(r.height)} area is empty${el.id ? ` (#${el.id})` : ""}; its content may have failed to render`);
-		break;
-	}
-
-	// Prose: visible words outside drawings, tables, captions, code and page chrome, grouped by section heading.
-	const headings = [...document.querySelectorAll("h2")].filter(shown);
-	const sections = new Map<string, number>();
-	let prose = 0;
-	let pictured = 0;
-	const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-		const parent = node.parentElement;
-		if (!parent || !node.textContent?.trim() || !shown(parent) || parent.closest("script, style, noscript")) continue;
-		const count = words(node.textContent);
-		const mark = parent.closest("div, span, li, td, output, mark");
-		if (parent.closest("svg, canvas, table, figcaption, .mermaid, [data-pv-graph], pre") || (mark && painted(mark) && words((mark as HTMLElement).innerText) <= 3 && words(mark.textContent ?? "") <= 3)) {
-			pictured += count;
+/** Runtime errors as findings. Console lines the check's own guard wrote become specific findings. */
+function runtimeFindings(errors: string[]): Finding[] {
+	const found: Finding[] = [];
+	for (const error of errors) {
+		const guard = /^console: pv-check:(\w+):([\s\S]*)$/.exec(error);
+		if (!guard) {
+			const split = /^(JavaScript|console|browser): ([\s\S]*)$/.exec(error);
+			found.push([0, split?.[1] ?? "error", split?.[2] ?? error]);
 			continue;
 		}
-		if (parent.closest("header.pv, nav, .pv-sources, h1, h2, h3, button, select, option, label, summary, code, kbd")) continue;
-		prose += count;
-		let heading = "opening";
-		for (const h of headings) if (h.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) heading = (h.textContent ?? "").trim().slice(0, 50);
-		sections.set(heading, (sections.get(heading) ?? 0) + count);
+		const [, what, detail] = guard;
+		if (what === "dialog") found.push([0, "page opens a dialog on load", detail, "alert(), confirm() and prompt() stop the page until answered; show the message in the page instead"]);
+		else if (what === "navigate") found.push([0, "page navigates away on load", `to ${detail}`, "a page must stay where it is; link to the address instead of setting location"]);
+		else if (what === "open") found.push([0, "page opens a window on load", detail || "window.open()", "open links only when the reader clicks them"]);
+		else if (what === "storage") found.push([0, `page uses ${detail}`, "it throws when the page is served, because served pages are sandboxed", "use pv.store.get(key, fallback) and pv.store.set(key, value), which are kept per page"]);
 	}
-	for (const [heading, count] of sections) {
-		if (count > 150) issues.push(`section "${heading}" has ${count} words of prose outside its pictures; draw the mechanism it describes, cut repetition, or move optional detail into a closed <details>`);
-	}
-	if (prose > 250 && prose > (prose + pictured) * .6) issues.push(`page is text-heavy: ${prose} of ${prose + pictured} words are prose outside pictures`);
-	return issues;
+	return found;
 }
+
+// ---- finishing the file -------------------------------------------------
+
+interface Baked { graphs: Record<string, { room: number; html: string }[]>; mermaid: Record<string, string> }
 
 /**
- * Runs inside the browser. The skill's figures-only check as a picture: hide
- * every paragraph, list and card outside the figures, and replace figures
- * that hold only text with a marker. Headings stay, so the reader knows the question.
+ * Write what the browser produced back into the saved page: baked drawings as a
+ * JSON block (pv.graph and the Mermaid fallback read it), and classic CDN
+ * scripts inline. Returns the URLs that were inlined.
  */
-function hideProse() {
-	const KEEP = "figure, svg, canvas, img, video, iframe, table, .mermaid, [data-pv-graph], h1, h2, h3, header.pv, style, script";
-	const DRAWING = "svg, canvas, img, video, iframe, table, .mermaid, [data-pv-graph]";
-	const painted = (el: Element) => {
-		const style = getComputedStyle(el);
-		return (style.backgroundColor !== "rgba(0, 0, 0, 0)" && style.backgroundColor !== "transparent") || parseFloat(style.borderTopWidth) + parseFloat(style.borderLeftWidth) > 0 || style.backgroundImage !== "none";
-	};
-	const htmlGraphic = (el: Element) => [...el.querySelectorAll("div, span, li, i, b, em, mark, output, td")].filter((item) => {
-		const r = item.getBoundingClientRect();
-		return r.width >= 4 && r.height >= 4 && painted(item) && (item as HTMLElement).innerText.trim().split(/\s+/).filter(Boolean).length <= 3;
-	}).length >= 8;
-	for (const figure of document.querySelectorAll("figure")) {
-		if (figure.querySelector(`${DRAWING}, pre, ul ul, ol ol, ul ol, ol ul`) || htmlGraphic(figure)) continue;
-		const marker = document.createElement("p");
-		marker.textContent = `Text-only figure hidden: "${(figure.querySelector("figcaption")?.textContent ?? "").trim().slice(0, 80)}"`;
-		marker.setAttribute("style", "border:1px dashed var(--red);color:var(--red);padding:10px 14px;margin:0");
-		figure.replaceChildren(marker);
+function finalizeFile(file: string, baked: Baked, scripts: Map<string, Buffer>): string[] {
+	let page = readFileSync(file, "utf8");
+	const before = page;
+	const inlined: string[] = [];
+	page = page.replace(/<script\b([^>]*?)\bsrc\s*=\s*(["'])(https:\/\/[^"']+)\2([^>]*)>\s*<\/script>/gi, (tag, pre: string, _q, url: string, post: string) => {
+		const attrs = `${pre} ${post}`;
+		const body = scripts.get(url);
+		if (!body || /\b(?:type\s*=\s*["']?module|defer|async)\b/i.test(attrs)) return tag;
+		inlined.push(url);
+		const kept = attrs.replace(/\b(?:integrity|crossorigin|referrerpolicy)\s*=\s*(["'])[^"']*\1/gi, "").replace(/\s+/g, " ").trim();
+		return `<script data-pv-src="${url}"${kept ? ` ${kept}` : ""}>\n${body.toString("utf8").replace(/<\/script/gi, "<\\/script").replace(/<!--/g, "<\\!--")}\n</script>`;
+	});
+	if (Object.keys(baked.graphs).length || Object.keys(baked.mermaid).length) {
+		const block = `<script type="application/json" id="pv-baked">${jsonForScript(baked)}</script>`;
+		if (page.includes(BAKED_MARK)) page = page.replace(BAKED_MARK, () => block);
+		else page = page.replace(/<script type="application\/json" id="pv-baked">[\s\S]*?<\/script>/, () => block);
 	}
-	const kept = (el: Element) => el.matches(KEEP) || Boolean(el.parentElement?.closest(KEEP));
-	for (const el of [...document.body.querySelectorAll("*")]) {
-		if (kept(el)) continue;
-		if (el.querySelector(KEEP)) {
-			// A container of kept content: hide only its own loose text.
-			for (const child of [...el.childNodes]) {
-				if (child.nodeType === Node.TEXT_NODE && child.textContent?.trim()) {
-					const span = document.createElement("span");
-					span.style.display = "none";
-					child.replaceWith(span);
-					span.append(child);
-				}
-			}
-			continue;
-		}
-		(el as HTMLElement).style.setProperty("display", "none", "important");
+	if (page !== before) {
+		const temp = `${file}.${process.pid}.bake.tmp`;
+		writeFileSync(temp, page);
+		// Rename, so the server never hands out half a page.
+		renameSyncSafe(temp, file);
 	}
-	window.scrollTo(0, 0);
-	return document.documentElement.scrollHeight;
+	return inlined;
 }
 
-/** Does not certify correctness or exercise arbitrary controls. Callers must inspect images and interactions. */
-export async function checkVisual(file: string, signal?: AbortSignal): Promise<VisualCheck> {
-	if (process.env.PI_VISUAL_CHECK === "0") return { status: "skipped", issues: [], notes: [], screenshots: [], reason: "PI_VISUAL_CHECK=0", skipKind: "disabled" };
+function renameSyncSafe(from: string, to: string): void {
+	try { renameSync(from, to); } catch { try { rmSync(from, { force: true }); } catch {} }
+}
+
+// ---- the check ----------------------------------------------------------
+
+/** Does not certify correctness or exercise arbitrary controls. Callers must look at the images and try the controls. */
+export async function checkVisual(file: string, signal?: AbortSignal, options: CheckOptions = {}): Promise<VisualCheck> {
+	const blank = { issues: [], notes: [], screenshots: [], captions: [] };
+	if (process.env.PI_VISUAL_CHECK === "0") return { status: "skipped", ...blank, reason: "PI_VISUAL_CHECK=0", skipKind: "disabled" };
+	const started = Date.now();
 	let profile: string | undefined;
 	let artifacts: string | undefined;
 	let skipKind: VisualCheck["skipKind"] = "failed";
@@ -373,11 +198,22 @@ export async function checkVisual(file: string, signal?: AbortSignal): Promise<V
 	let session: string | undefined;
 	let sequence = 0;
 	let buffer = "";
+	let ran = false;
 	const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
 	const errors = new Set<string>();
 	const screenshots: string[] = [];
-	const issues: string[] = [];
+	const captions: string[] = [];
+	const findings: Finding[] = [];
+	const noteFindings: Finding[] = [];
 	const notes: string[] = [];
+	const result: Partial<VisualCheck> = {};
+	// Mode of the request filter: "online" serves the CDN allowlist (through a disk cache); "offline" fails every request.
+	let mode: "online" | "offline" = "online";
+	const blocked = new Set<string>();
+	const scripts = new Map<string, Buffer>();
+	const cdnFailed = new Set<string>();
+	const pageUrl = pathToFileURL(file).href;
+	const cacheDir = existsSync(join(dirname(file), "_pv")) ? join(dirname(file), "_pv", ".cache") : join(tmpdir(), "pi-visual-cdn-cache");
 	const failPending = (error: Error) => {
 		for (const item of pending.values()) {
 			clearTimeout(item.timer);
@@ -389,23 +225,28 @@ export async function checkVisual(file: string, signal?: AbortSignal): Promise<V
 		failPending(new Error("browser check cancelled or timed out"));
 		child?.kill("SIGKILL");
 	};
-	const deadline = setTimeout(abort, 45_000);
+	const deadline = setTimeout(abort, 75_000);
 	signal?.addEventListener("abort", abort, { once: true });
 	try {
 		if (signal?.aborted) throw new Error("browser check cancelled");
+		sweepTemp();
 		profile = mkdtempSync(join(tmpdir(), "pi-visual-chrome-"));
-		artifacts = mkdtempSync(join(tmpdir(), "pi-visual-check-"));
+		if (options.outDir) {
+			artifacts = options.outDir;
+			mkdirSync(artifacts, { recursive: true });
+			for (const old of readdirSync(artifacts)) if (old.endsWith(".png")) rmSync(join(artifacts, old), { force: true });
+		} else artifacts = mkdtempSync(join(tmpdir(), "pi-visual-check-"));
 		const candidates = process.env.PI_VISUAL_BROWSER ? [process.env.PI_VISUAL_BROWSER] : process.platform === "darwin"
 			? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"]
 			: ["google-chrome", "chromium", "chromium-browser", "chrome"];
 		let lastError = "Chrome/Chromium not found; set PI_VISUAL_BROWSER to its executable";
 		for (const executable of candidates) {
 			const attempt = spawn(executable, ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-background-networking", "about:blank"], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
-			const started = await new Promise<boolean>((resolve) => {
+			const ok = await new Promise<boolean>((resolve) => {
 				attempt.once("spawn", () => resolve(true));
 				attempt.once("error", (error) => { lastError = error.message; resolve(false); });
 			});
-			if (started) { child = attempt; break; }
+			if (ok) { child = attempt; break; }
 		}
 		if (!child) {
 			skipKind = "unavailable";
@@ -418,6 +259,49 @@ export async function checkVisual(file: string, signal?: AbortSignal): Promise<V
 		input.on("error", (error) => failPending(error));
 		// Drain stderr so Chrome cannot stall on a full pipe.
 		child.stderr?.resume();
+		const send = (method: string, params: object = {}, sessionId = session, timeoutMs = 8000): Promise<any> => new Promise((resolve, reject) => {
+			if (child?.exitCode !== null || child?.signalCode || signal?.aborted) return reject(new Error("browser is no longer running"));
+			const id = ++sequence;
+			const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out`)); }, timeoutMs);
+			pending.set(id, { resolve, reject, timer });
+			input.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
+		});
+		/** Decide what happens to one request the page made. Nothing leaves for a host outside the CDN allowlist. */
+		const onRequest = async (params: any) => {
+			const url: string = params.request.url;
+			const requestId = params.requestId;
+			const fail = (errorReason: string) => send("Fetch.failRequest", { requestId, errorReason }).catch(() => {});
+			try {
+				if (url.split("#")[0].split("?")[0] === pageUrl) return void (await send("Fetch.continueRequest", { requestId }).catch(() => {}));
+				if (params.resourceType === "Document") {
+					// The guard script cancels navigations before they start; this is the backstop.
+					errors.add(`console: pv-check:navigate:${url.slice(0, 300)}`);
+					return void (await fail("Aborted"));
+				}
+				if (!/^https?:/i.test(url)) return void (await fail("BlockedByClient"));
+				if (mode === "offline") {
+					blocked.add(url);
+					return void (await fail("InternetDisconnected"));
+				}
+				if (!CDN_ORIGINS.some((origin) => url.startsWith(`${origin}/`))) {
+					// The page's CSP refuses these too; they are listed so the model sees what it asked for.
+					blocked.add(url);
+					return void (await fail("BlockedByClient"));
+				}
+				const cached = await cdnFetch(url, cacheDir);
+				if (cached.status >= 400) cdnFailed.add(`${url} (HTTP ${cached.status})`);
+				else if (params.resourceType === "Script") scripts.set(url, cached.body);
+				await send("Fetch.fulfillRequest", {
+					requestId,
+					responseCode: cached.status,
+					responseHeaders: [{ name: "content-type", value: cached.type }, { name: "access-control-allow-origin", value: "*" }],
+					body: cached.body.toString("base64"),
+				}, session, 20_000);
+			} catch (error) {
+				cdnFailed.add(`${url} (${(error as Error).message})`);
+				await fail("Failed");
+			}
+		};
 		output.setEncoding("utf8");
 		output.on("data", (chunk: string) => {
 			buffer += chunk;
@@ -438,18 +322,16 @@ export async function checkVisual(file: string, signal?: AbortSignal): Promise<V
 					const detail = reply.params.exceptionDetails;
 					errors.add(`JavaScript: ${String(detail.exception?.description ?? detail.text).slice(0, 300)}`);
 				} else if (reply.method === "Runtime.consoleAPICalled" && reply.params.type === "error") {
-					errors.add(`console: ${reply.params.args.map((arg: any) => arg.value ?? arg.description ?? "error").join(" ").slice(0, 300)}`);
+					errors.add(`console: ${reply.params.args.map((arg: any) => arg.value ?? arg.description ?? "error").join(" ").slice(0, 400)}`);
 				} else if (reply.method === "Log.entryAdded" && reply.params.entry.level === "error") {
-					errors.add(`browser: ${String(reply.params.entry.text).slice(0, 300)}`);
+					errors.add(`browser: ${String(reply.params.entry.text).slice(0, 300)}${reply.params.entry.url && !String(reply.params.entry.url).startsWith("file:") ? ` (${String(reply.params.entry.url).slice(0, 160)})` : ""}`);
+				} else if (reply.method === "Fetch.requestPaused") {
+					void onRequest(reply.params);
+				} else if (reply.method === "Page.javascriptDialogOpening") {
+					// beforeunload and anything the guard did not replace: never leave the page waiting.
+					send("Page.handleJavaScriptDialog", { accept: true }).catch(() => {});
 				}
 			}
-		});
-		const send = (method: string, params: object = {}, sessionId = session, timeoutMs = 8000): Promise<any> => new Promise((resolve, reject) => {
-			if (child?.exitCode !== null || child?.signalCode || signal?.aborted) return reject(new Error("browser is no longer running"));
-			const id = ++sequence;
-			const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out`)); }, timeoutMs);
-			pending.set(id, { resolve, reject, timer });
-			input.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
 		});
 		// The first command also waits for Chrome to start, which can take well over 8s on a cold CI runner.
 		const target = await send("Target.createTarget", { url: "about:blank" }, undefined, 30_000);
@@ -457,59 +339,223 @@ export async function checkVisual(file: string, signal?: AbortSignal): Promise<V
 		await send("Page.enable");
 		await send("Runtime.enable");
 		await send("Log.enable");
-		await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-		const evaluate = async (fn: Function) => {
-			const result = await send("Runtime.evaluate", { expression: `(${fn.toString()})()`, returnByValue: true });
-			if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-			return result.result.value;
+		await send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
+		await send("Page.addScriptToEvaluateOnNewDocument", { source: `(${guardPage.toString()})()` });
+		ran = true;
+
+		const evaluate = async (fn: Function, timeoutMs = 8000) => {
+			const out = await send("Runtime.evaluate", { expression: `(${fn.toString()})()`, returnByValue: true }, session, timeoutMs);
+			if (out.exceptionDetails) throw new Error(out.exceptionDetails.exception?.description ?? out.exceptionDetails.text);
+			return out.result.value;
 		};
-		const capture = async (name: string, clip?: object) => {
-			const shot = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: Boolean(clip), ...(clip ? { clip } : {}) });
-			const path = join(artifacts!, `${name}.png`);
-			writeFileSync(path, Buffer.from(shot.data, "base64"));
-			screenshots.push(path);
+		/** One inspector, never fatal: a failure becomes a finding and the rest of the report still arrives. */
+		const inspect = async (fn: Function, into: Finding[]) => {
+			try {
+				into.push(...((await evaluate(fn)) as Finding[]));
+			} catch (error) {
+				into.push([0, "the check could not inspect the page", `${fn.name}: ${(error as Error).message.slice(0, 160)}`]);
+			}
 		};
-		// Phone width first, so the page is left at desktop width for the figures-only capture.
-		for (const width of [390, 1280]) {
+		let hung = false;
+		let waited = false;
+		/** Load the file and wait for it to settle. Returns what kind of page it is. */
+		const load = async (width: number, scheme: "dark" | "light", network: "online" | "offline", budget = PAGE_BUDGET_MS) => {
+			mode = network;
 			errors.clear();
 			await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
-			const navigation = await send("Page.navigate", { url: pathToFileURL(file).href });
+			await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: scheme }] });
+			const navigation = await send("Page.navigate", { url: pageUrl }, session, 15_000);
 			if (navigation.errorText) throw new Error(navigation.errorText);
-			// Libraries and fonts get a bounded wait. A pending diagram still becomes a reported issue.
-			const ready = await send("Runtime.evaluate", {
-				expression: `(async () => {
-					const until = Date.now() + 8000;
-					while (Date.now() < until) {
-						const diagrams = [...document.querySelectorAll('.mermaid')];
-						const graphs = document.querySelector('[data-pv-graph="pending"]');
-						if (document.readyState === 'complete' && !graphs && diagrams.every(el => el.querySelector('svg'))) break;
-						await new Promise(resolve => setTimeout(resolve, 100));
-					}
-					await Promise.race([document.fonts.ready, new Promise(resolve => setTimeout(resolve, 1000))]);
-					await new Promise(resolve => setTimeout(resolve, 250));
-				})()`,
-				awaitPromise: true,
-			});
-			if (ready.exceptionDetails) throw new Error(ready.exceptionDetails.text);
-			const found: string[] = [...(await evaluate(inspectPage)), ...[...errors]];
-			if (width === 390) {
-				notes.push(...found);
-				continue;
+			// Libraries and fonts get a bounded wait inside the page; the call that awaits it gets longer, so the page's own budget decides.
+			const settle = `(async () => {
+				const until = Date.now() + ${budget};
+				let settled = false;
+				while (Date.now() < until) {
+					const pendingDrawing = document.querySelector('[data-pv-graph="pending"], [data-pv-chart="pending"]');
+					const mermaid = [...document.querySelectorAll('.mermaid')].every(el => el.querySelector('svg'));
+					if (document.readyState === 'complete' && !pendingDrawing && mermaid) { settled = true; break; }
+					await new Promise(resolve => setTimeout(resolve, 100));
+				}
+				await Promise.race([document.fonts.ready, new Promise(resolve => setTimeout(resolve, 1000))]);
+				await new Promise(resolve => setTimeout(resolve, 250));
+				return { settled, kind: document.querySelector('meta[name="pv-kind"]')?.content ?? 'explainer', height: document.documentElement.scrollHeight };
+			})()`;
+			try {
+				const ready = await send("Runtime.evaluate", { expression: settle, awaitPromise: true, returnByValue: true }, session, budget + 4000);
+				if (ready.exceptionDetails) throw new Error(ready.exceptionDetails.text);
+				if (!ready.result.value.settled) waited = true;
+				return ready.result.value as { settled: boolean; kind: string; height: number };
+			} catch (error) {
+				if (!/timed out/.test((error as Error).message)) throw error;
+				// The page's own script never yielded. Stop it, say so, and report on what is there.
+				hung = true;
+				await send("Runtime.terminateExecution", {}, session, 3000).catch(() => {});
+				await new Promise((resolve) => setTimeout(resolve, 300));
+				const state = await send("Runtime.evaluate", { expression: `({ settled: false, kind: document.querySelector('meta[name="pv-kind"]')?.content ?? 'explainer', height: document.documentElement.scrollHeight })`, returnByValue: true }, session, 3000).catch(() => undefined);
+				return (state?.result?.value ?? { settled: false, kind: "explainer", height: 900 }) as { settled: boolean; kind: string; height: number };
 			}
-			found.push(...(await evaluate(inspectGeometry)), ...(await evaluate(inspectContent)));
-			issues.push(...found);
-			await capture("1280-first-screen");
-			const height = Math.min(await evaluate(hideProse), 4 * 1400);
-			for (let y = 0, part = 1; y < height; y += 1400, part++) {
-				await capture(`1280-figures-only-${part}`, { x: 0, y, width: 1280, height: Math.min(1400, height - y), scale: 1 });
+		};
+		const capture = async (name: string, caption: string, clip?: { x: number; y: number; width: number; height: number; scale: number }) => {
+			try {
+				const shot = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: Boolean(clip), ...(clip ? { clip } : {}) }, session, 10_000);
+				const path = join(artifacts!, `${name}.png`);
+				writeFileSync(path, Buffer.from(shot.data, "base64"));
+				screenshots.push(path);
+				captions.push(caption);
+				return path;
+			} catch {
+				return undefined;
+			}
+		};
+		const inspectAll = async (into: Finding[]) => {
+			await inspect(inspectPage, into);
+			await inspect(inspectLegibility, into);
+			await inspect(inspectGeometry, into);
+			await inspect(inspectContent, into);
+		};
+		const hangFinding = (): Finding => [0, "a script did not finish", `it was still running after ${PAGE_BUDGET_MS / 1000}s and was stopped (an endless loop or a blocking call)`, "the page below is what had rendered before it; remove the loop or yield with a timer"];
+
+		// 1. Online at 1280px: what does the page draw, and with what?
+		const first = await load(1280, "dark", "online");
+		result.kind = first.kind;
+		const online: Finding[] = [...runtimeFindings([...errors])];
+		if (hung) online.unshift(hangFinding());
+		await inspectAll(online);
+		const baked: Baked = { graphs: {}, mermaid: {} };
+		const keep = async () => {
+			try {
+				const got = (await evaluate(collectBaked)) as { graphs: Record<string, { room: number; html: string }>; mermaid: Record<string, string> };
+				for (const [key, variant] of Object.entries(got.graphs)) {
+					const list = (baked.graphs[key] ??= []);
+					if (!list.some((item) => item.html === variant.html)) list.push(variant);
+				}
+				Object.assign(baked.mermaid, got.mermaid);
+			} catch {}
+		};
+		const finalize = options.finalize !== false && !hung;
+		if (finalize) {
+			await keep();
+			if (Object.keys(baked.graphs).length) {
+				// A graph chooses its direction by the room it has: keep the small-laptop layout as well.
+				await load(1024, "dark", "online");
+				await keep();
+			}
+			try {
+				finalizeFile(file, baked, scripts);
+			} catch (error) {
+				notes.push(`could not write baked drawings into the file: ${(error as Error).message}`);
 			}
 		}
+		const quick = hung || waited ? 2500 : PAGE_BUDGET_MS;
+
+		// 2. The finished file with the network cut, small laptop, light palette.
+		blocked.clear();
+		hung = false;
+		await load(1024, "light", "offline", quick);
+		const small: Finding[] = [];
+		await inspect(inspectPage, small);
+		await inspect(inspectLegibility, small);
+		const wantImages = options.captures ?? "all";
+		let smallShot: (() => Promise<unknown>) | undefined;
+		if (wantImages === "all") {
+			// Taken now, listed last.
+			const data = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { x: 0, y: 0, width: 1024, height: 1400, scale: 0.625 } }, session, 10_000).catch(() => undefined);
+			if (data) smallShot = async () => {
+				const path = join(artifacts!, "1024-light.png");
+				writeFileSync(path, Buffer.from(data.data, "base64"));
+				screenshots.push(path);
+				captions.push("the top of the page at 1024px (a small laptop) in the light palette, which is also what prints");
+			};
+		}
+
+		// 3. The finished file with the network cut, 1280px, dark: this is the report.
+		const last = await load(1280, "dark", "offline", quick);
+		let final: Finding[] = [...runtimeFindings([...errors].filter((error) => !/ERR_INTERNET_DISCONNECTED|Failed to load resource|Failed to fetch dynamically imported module|Importing a module script failed/i.test(error)))];
+		if (hung) final.unshift(hangFinding());
+		await inspectAll(final);
+		const offlineOnly = blocked.size > 0 && foldFindings(final).some((line) => !foldFindings(online).includes(line));
+		result.network = [...blocked].filter((url) => /^https?:/.test(url)).slice(0, 12);
+		// Mermaid is the one library with a stand-in: its drawings were saved into the file, and runtime.js shows them when the module cannot load.
+		const standIn = blocked.size > 0 && !offlineOnly && [...blocked].every((url) => /mermaid/i.test(url)) && !final.some(([, group]) => /Mermaid/.test(group));
+		result.selfContained = blocked.size === 0 || standIn;
+		let height = last.height;
+		if (offlineOnly) {
+			// The page cannot draw without the network. Report on it as it looks online, and say what it needs.
+			const again = await load(1280, "dark", "online", quick);
+			height = again.height;
+			final = [...runtimeFindings([...errors])];
+			if (hung) final.unshift(hangFinding());
+			await inspectAll(final);
+		}
+		// A figure that scrolls sideways inside its region is by design, but the reader pays for it: a note, not an issue.
+		findings.push(...final.filter(([rank]) => rank < 5));
+		noteFindings.push(...final.filter(([rank]) => rank >= 5).map(([rank, group, item, advice]): Finding => [rank, `${group} at 1280px`, item, advice]));
+		for (const failure of cdnFailed) findings.push([0, "a CDN file could not be loaded", failure, "check the package name, version and path against references/libraries.md"]);
+
+		// Small-laptop and light-palette findings the 1280px report does not already have.
+		const have = new Set(final.map(([, group, item]) => `${group}|${item}`));
+		for (const finding of small) {
+			const [rank, group, item, advice] = finding;
+			if (have.has(`${group}|${item}`) || (group === "scrolls sideways" && final.some((other) => other[1] === group && other[2].split(" needs ")[0] === item.split(" needs ")[0]))) continue;
+			noteFindings.push(group === "low contrast text" ? [rank, "low contrast in the light/print palette", item, "this colour was chosen for the dark page; use the tokens (var(--fg), var(--soft), …), which change with the palette"] : [rank, group === "scrolls sideways" ? "scrolls sideways at 1024px" : `at 1024px: ${group}`, item, advice]);
+		}
+
+		// 4. Images.
+		if (wantImages !== "none") {
+			const thumb = await send("Page.captureScreenshot", { format: "png", clip: { x: 0, y: 0, width: 1280, height: 800, scale: 0.3 } }, session, 10_000).catch(() => undefined);
+			if (thumb) {
+				result.thumb = join(artifacts!, "thumb.png");
+				writeFileSync(result.thumb, Buffer.from(thumb.data, "base64"));
+			}
+			await capture("1280-first-screen", "the first screen at 1280px, as the reader sees it on opening");
+			if (wantImages === "all") {
+				const SLICE = 1700;
+				const pageSlices = height > 950 ? Math.min(4, Math.ceil(height / SLICE)) : 0;
+				for (let part = 0; part < pageSlices; part++) {
+					await capture(`1280-page-${part + 1}`, `the whole page as the reader sees it, part ${part + 1} of ${pageSlices} (60% scale)`, { x: 0, y: part * SLICE, width: 1280, height: Math.min(SLICE, height - part * SLICE), scale: 0.6 });
+				}
+				if (height > 4 * SLICE) notes.push(`the page is ${height}px tall; the images cover its first ${4 * SLICE}px, so look at the rest in a browser before relying on it`);
+				if (first.kind === "explainer") {
+					let figuresHeight = 0;
+					try { figuresHeight = Math.min((await evaluate(hideProse)) as number, 3 * 1400); } catch {}
+					for (let y = 0, part = 1; y < figuresHeight; y += 1400, part++) {
+						await capture(`1280-figures-only-${part}`, `figures only, part ${part}: every paragraph, list and card outside the figures is hidden`, { x: 0, y, width: 1280, height: Math.min(1400, figuresHeight - y), scale: 1 });
+					}
+				}
+				await smallShot?.();
+			}
+			// Keep the result within a fixed size: drop images from the end and say so.
+			let total = 0;
+			let keepCount = screenshots.length;
+			screenshots.forEach((path, i) => {
+				total += statSync(path).size;
+				if (total > MAX_IMAGE_BYTES && keepCount === screenshots.length && i > 0) keepCount = i;
+			});
+			if (keepCount < screenshots.length) {
+				notes.push(`${screenshots.length - keepCount} of ${screenshots.length} images were left out to keep the result small (${captions.slice(keepCount).join("; ")})`);
+				for (const path of screenshots.splice(keepCount)) rmSync(path, { force: true });
+				captions.splice(keepCount);
+			}
+		}
+
 		// Await process close before removing its disposable profile.
 		child.kill("SIGKILL");
 		await closed;
-		return { status: "checked", issues: [...new Set(issues)].slice(0, 40), notes: [...new Set(notes)].slice(0, 20), screenshots };
+		if (result.network.length) {
+			const urls = `${result.network.slice(0, 5).join(", ")}${result.network.length > 5 ? ", …" : ""}`;
+			notes.unshift(standIn
+				? `Mermaid loads from the CDN when the reader is online; with the network cut the page shows the drawing saved at publish time (in the dark palette): ${urls}`
+				: `needs the network when viewed${offlineOnly ? " (it does not draw correctly offline)" : ""}: ${urls}`);
+		}
+		return { status: "checked", issues: foldFindings(findings), notes: [...foldFindings(noteFindings), ...notes], screenshots, captions, ...result, ms: Date.now() - started };
 	} catch (error) {
-		return { status: "skipped", issues, notes, screenshots, reason: (error as Error).message, skipKind: signal?.aborted ? "cancelled" : skipKind };
+		const reason = (error as Error).message;
+		if (ran && !signal?.aborted) {
+			// A browser ran and something in the protocol failed part-way: report what was gathered, and the failure as an issue.
+			findings.unshift([0, "the browser check stopped early", reason, "what follows is what was gathered before that; publishing again re-runs it"]);
+			return { status: "checked", issues: foldFindings(findings), notes: [...foldFindings(noteFindings), ...notes], screenshots, captions, ...result, ms: Date.now() - started };
+		}
+		return { status: "skipped", issues: foldFindings(findings), notes, screenshots, captions, reason, skipKind: signal?.aborted ? "cancelled" : skipKind };
 	} finally {
 		clearTimeout(deadline);
 		signal?.removeEventListener("abort", abort);
@@ -519,18 +565,35 @@ export async function checkVisual(file: string, signal?: AbortSignal): Promise<V
 		await closed;
 		// A cleanup failure must never hide an already-saved page or its check report.
 		try { if (profile) rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {}
-		try { if (artifacts && !screenshots.length) rmSync(artifacts, { recursive: true, force: true }); } catch {}
+		try { if (artifacts && !options.outDir && !screenshots.length) rmSync(artifacts, { recursive: true, force: true }); } catch {}
 	}
 }
 
+const CLOSING: Record<string, string> = {
+	explainer: "Look at the figures-only images: do they alone answer the reader's question? A red \"Text-only figure hidden\" marker, bare boxes or nothing for a central mechanism means redraw before delivery.",
+	document: "Read the page images as the reader would: is the argument easy to follow, are tables and figures placed where the text needs them?",
+	dashboard: "Check that every number is legible in the images and that good, bad and unchanged values differ in form as well as colour.",
+	deck: "Each slide should make one point at a glance; the images show them stacked top to bottom.",
+	app: "The check does not operate controls. The page must open in a working state: confirm the first screen shows a real result, then reason through each control's handler.",
+	mock: "Compare the first screen with the design you intended; the shell adds nothing to a mock.",
+};
+
+/** The text the model reads. Everything the check found is in it; nothing is left for a channel the model cannot see. */
 export function checkMessage(check: VisualCheck): string {
 	if (check.status === "skipped") return `Visual check skipped: ${check.reason}. Do not claim browser verification.`;
-	const lines = [check.issues.length ? `Visual check found ${check.issues.length} issue(s) at 1280px; fix them before delivery:` : "Visual check: no detected layout, drawing or content issues at 1280px (not a correctness or accessibility audit)."];
-	lines.push(...check.issues.slice(0, 15).map((issue) => `- ${issue}`));
-	if (check.issues.length > 15) lines.push("- More issues are in details.visualCheck.");
-	if (check.notes.length) lines.push(`Phone width (390px), lower priority: ${check.notes.slice(0, 4).join("; ")}${check.notes.length > 4 ? "; ..." : ""}`);
-	if (check.screenshots.length) {
-		lines.push("Screenshots: the first screen at 1280px, then the whole page with its prose hidden (figures only). Look at the figures-only images: do they alone answer the question? If they show text-only markers, bare boxes or nothing for a central mechanism, redraw before delivery.");
+	const kind = check.kind ?? "explainer";
+	const lines = [check.issues.length
+		? `Browser check (${kind} page, 1280px): ${check.issues.length} issue${check.issues.length === 1 ? "" : "s"} to fix before delivery, most serious first:`
+		: `Browser check (${kind} page, 1280px): no issues found (runtime errors, rendering, contrast, clipping, overlap${kind === "explainer" ? ", drawing and content rules" : ""}). Not a correctness or accessibility audit.`];
+	lines.push(...check.issues.map((issue) => `- ${issue}`));
+	if (check.notes.length) {
+		lines.push("Lower priority:");
+		lines.push(...check.notes.map((note) => `- ${note}`));
+	}
+	if (check.selfContained) lines.push("Self-contained: the saved file drew everything with the network cut.");
+	if (check.captions.length) {
+		lines.push(`Images: ${check.captions.map((caption, i) => `(${i + 1}) ${caption}`).join("; ")}.`);
+		lines.push(CLOSING[kind] ?? CLOSING.app);
 	}
 	return lines.join("\n");
 }
