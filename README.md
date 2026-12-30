@@ -39,7 +39,7 @@ make install-macos
 
 # 2. Optional: check what's already there — useful if the machine had a
 #    previous setup, or the distro ships its own default configs.
-make doctor          # inspect current links/tools
+make doctor          # inspect current links/tools (VERBOSE=1 lists every check)
 make setup-dry-run   # preview what setup would change
 
 # 3. Then wire up the dotfiles.
@@ -83,6 +83,16 @@ ln -s ~/myprojects/dotfiles/nvim       ~/.config/nvim
 ### What `make doctor` checks
 
 `make doctor` is read-only and advisory (warnings do not cause a nonzero exit).
+It lists only what needs action: `warn` and `missing` lines. Checks that pass
+(`ok`) and optional tools that are not installed (`skip`: voxtype, StyLua,
+Terraform tooling) are counted per section, and the last line totals every
+check. `make doctor VERBOSE=1` lists them all.
+
+The agent-skills section is that repo's own report, so its problem rows, notes
+and problem count are listed as it prints them (`not linked  pi  tldr`, not
+`warn: ...`). Each problem row counts as a warning in the total, and so does a
+report that fails before its closing count.
+
 It keeps the link, copied-config and agent-skills diagnostics, and reports:
 
 - Neovim >= 0.12.0 and tree-sitter CLI >= 0.26.1, required by the

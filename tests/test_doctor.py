@@ -34,6 +34,8 @@ class DoctorTests(unittest.TestCase):
             "HOME": str(self.home),
             "PATH": str(self.tools),
             "LC_ALL": "C",
+            # List every check; test_quiet_by_default covers the default.
+            "VERBOSE": "1",
             "AGENT_SKILLS_DIR": str(self.base / "no-agent-skills"),
         }
 
@@ -69,7 +71,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         self.assertEqual(self.snapshot(), before, "doctor changed HOME")
         self.assertIn("==> copied configs", result.stdout)
-        self.assertIn("warn: tflint not found", result.stdout)  # report completes
+        self.assertIn("\ndoctor: ", result.stdout)  # report completes
         return result.stdout
 
     def test_absent_tools(self):
@@ -77,7 +79,11 @@ class DoctorTests(unittest.TestCase):
         for cmd, minimum in (("nvim", "0.12.0"), ("tmux", "3.5"),
                              ("fzf", "0.48.0"), ("tree-sitter", "0.26.1")):
             self.assertIn(f"warn: {cmd} not found (>= {minimum};", output)
-        self.assertIn("warn: stylua not found (optional repo development; no minimum specified", output)
+        self.assertIn("skip: stylua not found (optional repo development; no minimum specified", output)
+        for cmd in ("terraform", "terraform-ls", "tflint"):
+            self.assertIn(f"skip: {cmd} not found (optional)", output)
+        self.assertIn("skip: voxtype not found (optional)", output)
+        self.assertIn("warn: git not found", output)
         self.assertIn("cargo install tree-sitter-cli (not npm", output)
         self.assertIn("install/upgrade tmux >= 3.5 (brew install tmux / apt install tmux", output)
         self.assertIn("install/upgrade fzf >= 0.48 (brew install fzf; Linux upstream install: see INSTALL.md)", output)
@@ -217,6 +223,18 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("ok: tmux 3.5a", self.doctor())
         self.assertIn("ok: fzf 0.48.0+build.1", self.doctor())
 
+    def test_nvim_probe_does_not_create_its_log(self):
+        # Real Neovim opens its log even for --version; doctor() asserts that
+        # HOME is unchanged, so this stub fails the run if the log is not
+        # redirected.
+        (self.tools / "nvim").write_text(
+            "#!/bin/sh\n"
+            '[ "${NVIM_LOG_FILE-}" = /dev/null ] || : > "$HOME/nvim.log"\n'
+            "echo 'NVIM v0.12.0'\n"
+        )
+        (self.tools / "nvim").chmod(0o755)
+        self.assertIn("ok: nvim 0.12.0 (", self.doctor())
+
     def test_all_probes_fail_without_stopping(self):
         for cmd, raw in (("nvim", "NVIM v0.12.0"), ("tmux", "tmux 3.3a"),
                          ("fzf", "0.48.0"), ("tree-sitter", "tree-sitter 0.26.1"),
@@ -230,6 +248,100 @@ class DoctorTests(unittest.TestCase):
             "nvim", "--version", "tmux", "-V", "fzf", "--version",
             "tree-sitter", "--version", "stylua", "--version",
         ])
+
+    def test_quiet_by_default(self):
+        (self.home / ".bashrc").symlink_to(ROOT / ".bashrc")
+        (self.home / ".gitconfig").write_text("local config\n")
+        self.stub("nvim", "NVIM v0.12.0")
+        verbose = self.doctor()
+        self.assertIn("skip: tflint not found", verbose)
+        self.assertNotIn("VERBOSE=1", verbose)
+        del self.env["VERBOSE"]
+        output = self.doctor()
+        lines = output.splitlines()
+        self.assertFalse([line for line in lines if line.startswith(("ok:", "skip:"))])
+        self.assertIn(f"warn: {self.home}/.gitconfig exists but does not link", output)
+        self.assertIn(f"missing: {self.home}/.gitignore -> ", output)
+        self.assertIn("warn: tmux not found", output)
+        # Unlisted lines are tallied under their section.
+        start = lines.index("==> dotfiles repo")
+        self.assertEqual(lines[start + 1:start + 4], [
+            "missing: ~/.dotfiles.env (created by setup; exports DOTFILES_DIR)",
+            "    1 ok", "==> links"])
+        self.assertEqual(lines[-2], "    1 ok, 4 optional not installed")
+        # The last line counts every check, listed or not.
+        counts = {s: sum(line.startswith(f"{s}: ") for line in verbose.splitlines())
+                  for s in ("ok", "warn", "missing", "skip")}
+        self.assertEqual(lines[-1], (
+            f"doctor: {counts['ok']} ok, {counts['warn']} warn, "
+            f"{counts['missing']} missing, {counts['skip']} optional not installed"
+            " (make doctor VERBOSE=1 lists them all)"))
+        self.assertEqual(verbose.splitlines()[-1], lines[-1].split(" (make")[0])
+        self.assertGreater(counts["missing"], 0)
+
+    def agent_skills(self, script):
+        repo = self.base / "agent-skills"
+        (repo / "bin").mkdir(parents=True, exist_ok=True)
+        (repo / "bin/link.sh").write_text(script)
+        self.env["AGENT_SKILLS_DIR"] = str(repo)
+        for verbose in (True, False):
+            self.env.pop("VERBOSE", None)
+            if verbose:
+                self.env["VERBOSE"] = "1"
+            lines = self.doctor().splitlines()
+            section = lines[lines.index("==> agent skills") + 1:lines.index("==> tools")]
+            yield verbose, section, lines[-1]
+
+    def test_agent_skills_report_is_counted(self):
+        script = (
+            "printf '%s\\n' 'ok             claude  claims' 'ok             pi      tldr' "
+            "'not linked     pi      example problem(s)' 'blocked        claude  notes (not a link)' "
+            "'  relink by hand: notes' '' 'note: bin is not on PATH' "
+            "\"2 problem(s); run 'make link' to fix them\"\nexit 1\n"
+        )
+        shown = [
+            "not linked     pi      example problem(s)",
+            "blocked        claude  notes (not a link)",
+            "  relink by hand: notes",
+            "note: bin is not on PATH",
+            "2 problem(s); run 'make link' to fix them",
+        ]
+        totals = set()
+        for verbose, section, total in self.agent_skills(script):
+            with self.subTest(verbose=verbose):
+                if verbose:
+                    self.assertEqual(section, [
+                        "ok             claude  claims", "ok             pi      tldr", *shown])
+                else:
+                    self.assertEqual(section, [*shown, "    2 ok"])
+                totals.add(total.split(" (make")[0])
+        self.assertEqual(len(totals), 1)
+        # Baseline with no agent-skills repo: one warning, and two fewer ok.
+        self.env["AGENT_SKILLS_DIR"] = str(self.base / "no-agent-skills")
+        self.env["VERBOSE"] = "1"
+        base = [int(n) for n in self.doctor().splitlines()[-1].split() if n.isdigit()]
+        got = [int(n) for n in totals.pop().split() if n.isdigit()]
+        self.assertEqual(got, [base[0] + 2, base[1] - 1 + 2, base[2], base[3]])
+
+    def test_agent_skills_clean_report(self):
+        script = "echo 'ok             claude  claims'\necho '0 problem(s)'\n"
+        for verbose, section, _ in self.agent_skills(script):
+            with self.subTest(verbose=verbose):
+                self.assertEqual(section, ["ok             claude  claims", "0 problem(s)"]
+                                 if verbose else ["    1 ok"])
+
+    def test_agent_skills_unfinished_report_warns(self):
+        for script, rows, code in (
+            ("exit 7\n", [], 7),
+            ("printf '%s' 'blocked pi claims'\nexit 1\n", ["blocked pi claims"], 1),
+            ("echo 'ok claude claims'\n", [], 0),
+        ):
+            for verbose, section, _ in self.agent_skills(script):
+                with self.subTest(script=script, verbose=verbose):
+                    warning = (f"warn: agent-skills report did not finish (exit {code}); "
+                               f"run 'make doctor' in {self.base}/agent-skills")
+                    self.assertEqual([line for line in section if not line.startswith(("ok ", "    "))],
+                                     [*rows, warning])
 
     def test_existing_link_and_copy_diagnostics(self):
         (self.home / ".bashrc").symlink_to(ROOT / ".bashrc")
