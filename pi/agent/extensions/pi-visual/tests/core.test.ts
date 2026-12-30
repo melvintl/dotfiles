@@ -1,6 +1,6 @@
 /** Storage, identity, versions, edits, files, notes, index. No browser. */
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -225,6 +225,18 @@ export async function run(): Promise<void> {
 	await new Promise((done) => r2Recorder.on("close", done));
 	const racedMeta = JSON.parse(readFileSync(join(r2, "_pv", r2Raced.id, "meta.json"), "utf8"));
 	check(racedMeta.version === r2Version && racedMeta.versions.length === r2Version && readFileSync(r2Raced.file, "utf8").includes(`v${r2Version}</p>`), "recording a check while another process publishes loses no version", { meta: racedMeta.version, r2Version });
+	// The same, without relying on timing: while another live process holds the page's lock, recordCheck waits.
+	const r2Held = saveVisual(r2, { title: "Check waits", html: "<p>v1</p>" });
+	const r2HeldLock = join(r2, "_pv", r2Held.id, ".lock");
+	const r2HeldMeta = () => JSON.parse(readFileSync(join(r2, "_pv", r2Held.id, "meta.json"), "utf8"));
+	mkdirSync(r2HeldLock);
+	writeFileSync(join(r2HeldLock, "pid"), String(process.pid));
+	const r2Waiter = spawn(process.execPath, ["--input-type=module", "-e", `const c = await import(${JSON.stringify(join(HERE, "..", "core.ts"))}); c.recordCheck(${JSON.stringify(r2)}, ${JSON.stringify(r2Held.id)}, { status: "checked", issues: 0 });`], { stdio: "ignore" });
+	await new Promise((done) => setTimeout(done, 700));
+	const r2Early = r2HeldMeta().check;
+	rmSync(r2HeldLock, { recursive: true, force: true });
+	await new Promise((done) => r2Waiter.on("close", done));
+	check(r2Early === undefined && r2HeldMeta().check?.status === "checked", "recordCheck waits for the page lock: nothing is recorded while a publish holds it, and it is afterwards", { early: r2Early, after: r2HeldMeta().check });
 	void recordCheck;
 
 	// P2-6: a title match ranks before a mention elsewhere.
