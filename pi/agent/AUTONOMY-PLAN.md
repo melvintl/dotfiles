@@ -284,3 +284,13 @@ Config lives in `~/myprojects/dotfiles/pi/agent/` and is symlinked into
   `/tmp/*` rule doesn't match) or making scratch dirs with `mktemp -d`. The
   srt sandbox already allows `/tmp` writes and `python3`/`node` are allowed,
   so these prompts protected nothing. Bare `mktemp *` still asks.
+- 2026-12-30: allowed a batch of read-only probes after a review of the week's
+  prompts (23-30 Dec, about 54 dialogs, none refused): the `tool_search` tool,
+  and in bash `bash --version`, `/bin/bash --version`, `sw_vers *`,
+  `sysctl -n *`, `plutil -lint *`, `git --exec-path`, `git hash-object *`
+  (`-w` still asks), `git worktree prune --dry-run*`, `npm root *`,
+  `git config --local --name-only --get*`, `/usr/bin/readlink *` (the
+  absolute spelling missed `readlink *`), `aven *` and a bare `mktemp -d`.
+  Left on `ask`: `for` loops, `rm`, inline `bash -c`/`zsh -c` code, repo
+  scripts and `env`-prefixed commands. Not changed: the `path_write` deny on
+  `~/.pi/agent/sessions/*`, which blocked 13 scout report writes that week.

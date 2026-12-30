@@ -124,7 +124,8 @@ report the denial rather than guessing the result.
   never `git -C <repo> ...`. `-C` hides the subcommand, so it always prompts.
 - Work inside the project except for `/tmp` scratch files. Outside reads prompt
   unless in sibling projects, toolchain caches, system directories, `$TMPDIR`,
-  `/tmp`, or `~/.agents`. Make scratch dirs with `mktemp -d /tmp/<name>.XXXX`.
+  `/tmp`, or `~/.agents`. Make scratch dirs with `mktemp -d /tmp/<name>.XXXX`
+  or a bare `mktemp -d`; other `mktemp` forms prompt.
   Never access secrets (`.env` files, keys, `~/.ssh`, `~/.aws`, auth stores).
 - Recursive deletion (`rm -r`) and `git push --force` are blocked outright;
   `--force-with-lease` prompts. Expect prompts for `rm`, `git commit`,
