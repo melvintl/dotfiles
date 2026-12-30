@@ -55,6 +55,9 @@ export async function run(): Promise<void> {
 
 		const call = (name: string, params: Record<string, unknown>) => tools.get(name)!.execute("call-1", params, undefined, undefined, ctx);
 		const textOf = (result: { content: { type: string; text?: string }[] }) => result.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
+		// list_ui hands out URLs, so it answers only once the server is up, even as the session's first call.
+		await call("list_ui", {});
+		check(await fetch(`http://localhost:${port}/api/health`).then((res) => res.ok, () => false), "the server answers as soon as list_ui has returned, straight after session start");
 
 		const made = await call("render_ui", { title: "Tool page", kind: "document", summary: "A page from the test.", html: '<p class="pv-lead"><strong>First.</strong> Draft one.</p>' });
 		const id: string = made.details.id;

@@ -331,6 +331,9 @@ export default function (pi: ExtensionAPI) {
 			limit: Type.Optional(Type.Integer({ description: "Most pages to return. Default 20." })),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			// The result hands out URLs: the server is up before they are read. It starts with the session,
+			// but a list asked for straight after start could otherwise answer first.
+			await server().catch(() => {});
 			const all = findVisuals(DIR, { query: params.query, project: params.project });
 			const session = originOf(ctx).session;
 			const found = params.mine ? all.filter((page) => published.has(page.id) || (session && page.session === session)) : all;

@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-	StaleBaseError, addNote, applyEdits, deleteVisual, lintBody, listTrash, readVersion, recordCheck, restoreDeleted, restoreVisual, describeNote, editVisual, ensureIndex, findVisuals, listPages, listVisuals, pinVisual, readNotes, readVisual,
+	StaleBaseError, addNote, applyEdits, deleteVisual, lintBody, listTrash, liveSessions, touchSession, readVersion, recordCheck, restoreDeleted, restoreVisual, describeNote, editVisual, ensureIndex, findVisuals, listPages, listVisuals, pinVisual, readNotes, readVisual,
 	refuseSecretPath, resolvePage, resolveRequest, saveVisual, slugify, updateNotes, validate, versionFile,
 } from "../core.ts";
 import { DARK_TOKENS, LIGHT_TOKENS, TEXT_TOKENS } from "../shell.ts";
@@ -237,6 +237,14 @@ export async function run(): Promise<void> {
 	rmSync(r2HeldLock, { recursive: true, force: true });
 	await new Promise((done) => r2Waiter.on("close", done));
 	check(r2Early === undefined && r2HeldMeta().check?.status === "checked", "recordCheck waits for the page lock: nothing is recorded while a publish holds it, and it is afterwards", { early: r2Early, after: r2HeldMeta().check });
+	// A session that was killed (no shutdown, so its file stays, with a recent time) is not a listener.
+	const r2Sessions = tempDir("sessions");
+	touchSession(r2Sessions, { key: "running", session: "s1", project: "p" });
+	const r2Gone = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+	await new Promise((done) => r2Gone.on("close", done));
+	mkdirSync(join(r2Sessions, "_pv", "sessions"), { recursive: true });
+	writeFileSync(join(r2Sessions, "_pv", "sessions", "killed.json"), JSON.stringify({ key: "killed", session: "s2", project: "p", pid: r2Gone.pid, at: new Date().toISOString() }));
+	check(liveSessions(r2Sessions).map((item) => item.key).join() === "running" && !existsSync(join(r2Sessions, "_pv", "sessions", "killed.json")), "a session whose process is gone is not live, however recent its last sign of life", liveSessions(r2Sessions));
 	void recordCheck;
 
 	// P2-6: a title match ranks before a mention elsewhere.

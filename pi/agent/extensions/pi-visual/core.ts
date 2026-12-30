@@ -979,6 +979,11 @@ export function forgetSession(dir: string, key: string): void {
 	if (/^[\w-]{1,80}$/.test(key)) rmSync(join(sessionsDir(dir), `${key}.json`), { force: true });
 }
 
+function processRuns(pid: unknown): boolean {
+	if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return true;
+	try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+}
+
 /** Sessions that touched their file recently. Files left by sessions that ended without saying so are removed. */
 export function liveSessions(dir: string, now = Date.now()): SessionInfo[] {
 	let names: string[] = [];
@@ -989,8 +994,10 @@ export function liveSessions(dir: string, now = Date.now()): SessionInfo[] {
 		const file = join(sessionsDir(dir), name);
 		const info = readJson<SessionInfo>(file);
 		const age = now - (info ? Date.parse(info.at) : 0);
-		if (info && typeof info.key === "string" && age < SESSION_FRESH_MS) live.push(info);
-		else if (!(age < 3_600_000)) rmSync(file, { force: true });
+		// A session that was killed leaves its file behind with a recent time: its process says it is gone.
+		const running = info ? processRuns(info.pid) : false;
+		if (info && typeof info.key === "string" && age < SESSION_FRESH_MS && running) live.push(info);
+		else if (!(age < 3_600_000) || !running) rmSync(file, { force: true });
 	}
 	return live;
 }
