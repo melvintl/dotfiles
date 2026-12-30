@@ -39,8 +39,15 @@ doctor_version() {
   # version. A failed probe is still unverified even with plausible stdout.
   # Never start an editor/server or source shell code.
   # Even `nvim --version` opens its log, creating ~/.local/state/nvim/nvim.log
-  # in a HOME that has none; NVIM_LOG_FILE keeps doctor read-only.
-  if ! output=$(NVIM_LOG_FILE=/dev/null "$cmd" "$flag" 2>/dev/null); then
+  # in a HOME that has none; NVIM_LOG_FILE keeps doctor read-only. Only nvim
+  # gets it: every other tool is probed with the environment unchanged.
+  local probe_failed=0
+  if [[ "$cmd" == nvim ]]; then
+    output=$(NVIM_LOG_FILE=/dev/null "$cmd" "$flag" 2>/dev/null) || probe_failed=1
+  else
+    output=$("$cmd" "$flag" 2>/dev/null) || probe_failed=1
+  fi
+  if ((probe_failed)); then
     report warn "$cmd version probe failed ($requirement); check $cmd $flag and PATH; $hint"
     return 0
   fi
