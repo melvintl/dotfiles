@@ -235,6 +235,21 @@ class DoctorTests(unittest.TestCase):
         (self.tools / "nvim").chmod(0o755)
         self.assertIn("ok: nvim 0.12.0 (", self.doctor())
 
+    def test_only_nvim_is_probed_with_nvim_log_file(self):
+        # Any other tool sees the environment unchanged.
+        for cmd, raw in (("tmux", "tmux 3.5"), ("fzf", "0.48.0"),
+                         ("tree-sitter", "tree-sitter 0.26.1"), ("stylua", "stylua 2.4.0")):
+            (self.tools / cmd).write_text(
+                "#!/bin/sh\n"
+                '[ -z "${NVIM_LOG_FILE+set}" ] || exit 9\n'
+                f"echo {shlex.quote(raw)}\n"
+            )
+            (self.tools / cmd).chmod(0o755)
+        output = self.doctor()
+        self.assertNotIn("version probe failed", output)
+        for cmd in ("tmux", "fzf", "tree-sitter", "stylua"):
+            self.assertIn(f"ok: {cmd} ", output)
+
     def test_all_probes_fail_without_stopping(self):
         for cmd, raw in (("nvim", "NVIM v0.12.0"), ("tmux", "tmux 3.3a"),
                          ("fzf", "0.48.0"), ("tree-sitter", "tree-sitter 0.26.1"),
@@ -278,6 +293,39 @@ class DoctorTests(unittest.TestCase):
             " (make doctor VERBOSE=1 lists them all)"))
         self.assertEqual(verbose.splitlines()[-1], lines[-1].split(" (make")[0])
         self.assertGreater(counts["missing"], 0)
+
+    def test_verbose_accepts_any_value(self):
+        self.stub("nvim", "NVIM v0.12.0")
+        for value, verbose in (("true", True), ("08", True), ("yes", True), ("TRUE", True),
+                               ("false", False), ("FALSE", False), ("No", False),
+                               ("off", False), ("0", False), ("", False)):
+            with self.subTest(value=value):
+                self.env["VERBOSE"] = value
+                # doctor() asserts exit 0, an empty stderr and the summary line.
+                lines = self.doctor().splitlines()
+                self.assertEqual("ok: nvim 0.12.0 (>= 0.12.0; Neovim config / nvim-treesitter)" in lines,
+                                 verbose)
+                self.assertEqual(lines[-1].endswith(" (make doctor VERBOSE=1 lists them all)"),
+                                 not verbose)
+
+    def test_verbose_accepts_any_value_in_setup(self):
+        # skip() uses the same test in the setup modes; a dry run writes nothing.
+        (self.home / ".bashrc").symlink_to(ROOT / ".bashrc")
+        before = self.snapshot()
+        for value, verbose in (("true", True), ("08", True), ("false", False)):
+            with self.subTest(value=value):
+                result = subprocess.run(
+                    ["bash", str(ROOT / "bin/quick_setup.sh"), "--links-only", "--dry-run"],
+                    cwd=ROOT, env={**self.env, "VERBOSE": value},
+                    text=True, capture_output=True, timeout=15,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stderr, "")
+                lines = result.stdout.splitlines()
+                self.assertEqual(">> ~/.bashrc already links to .bashrc" in lines, verbose)
+                self.assertEqual(lines[-1].startswith(">> 1 already in place (-v lists them), "),
+                                 not verbose)
+                self.assertEqual(self.snapshot(), before, "dry run changed HOME")
 
     def agent_skills(self, script):
         repo = self.base / "agent-skills"
@@ -342,6 +390,71 @@ class DoctorTests(unittest.TestCase):
                                f"run 'make doctor' in {self.base}/agent-skills")
                     self.assertEqual([line for line in section if not line.startswith(("ok ", "    "))],
                                      [*rows, warning])
+
+    def test_agent_skills_footer_like_lines_do_not_finish_the_report(self):
+        warning = ("warn: agent-skills report did not finish (exit {}); "
+                   f"run 'make doctor' in {self.base}/agent-skills")
+        for name, script, code, shown in (
+            # A footer-like row, then the linker dies.
+            ("footer not last",
+             "echo '0 problem(s)'\necho 'ok claude claims'\nexit 7\n", 7, []),
+            ("footer once, not last",
+             "echo '1 problem(s)'\necho 'ok claude claims'\nexit 1\n", 1, ["1 problem(s)"]),
+            ("footer twice",
+             "echo \"1 problem(s); run 'make link' to fix them\"\necho 'ok claude claims'\n"
+             "echo \"1 problem(s); run 'make link' to fix them\"\nexit 1\n", 1,
+             ["1 problem(s); run 'make link' to fix them"] * 2),
+            ("no problems but failed",
+             "echo 'ok claude claims'\necho '0 problem(s)'\nexit 3\n", 3, []),
+            # Not "N problem(s)" alone or followed by ";": an ordinary row.
+            ("text after the count",
+             "echo 'ok claude claims'\necho '0 problem(s) were expected'\n", 0,
+             ["0 problem(s) were expected"]),
+        ):
+            for verbose, section, _ in self.agent_skills(script):
+                with self.subTest(name=name, verbose=verbose):
+                    rows = [line for line in section
+                            if not line.startswith(("ok ", "    ")) and line != "0 problem(s)"]
+                    self.assertEqual(rows, [*shown, warning.format(code)])
+
+    def test_agent_skills_report_with_problems_is_finished(self):
+        # What the real linker does: a non-zero count, and exit 1.
+        for footer in ("3 problem(s); fix the ones marked blocked or clash by hand", "3 problem(s)"):
+            script = f"echo 'ok claude claims'\necho 'stale pi old'\necho {shlex.quote(footer)}\n\nexit 1\n"
+            for verbose, section, _ in self.agent_skills(script):
+                with self.subTest(footer=footer, verbose=verbose):
+                    self.assertEqual([line for line in section if not line.startswith(("ok ", "    "))],
+                                     ["stale pi old", footer])
+
+    def test_agent_skills_tab_and_crlf_lines(self):
+        script = (
+            "printf '%s\\r\\n' 'ok             claude  claims' 'blocked        pi      notes' "
+            "'\trelink by hand: notes' '  not carried over: old' '' ' \t ' 'note: not on PATH' "
+            "'1 problem(s)'\n"
+            "printf ' \\t \\n\\r\\n'\nexit 1\n"
+        )
+        shown = [
+            "blocked        pi      notes",
+            "\trelink by hand: notes",
+            "  not carried over: old",
+            "note: not on PATH",
+            # Bare, so an unstripped carriage return would make it a row.
+            "1 problem(s)",
+        ]
+        totals = set()
+        for verbose, section, total in self.agent_skills(script):
+            with self.subTest(verbose=verbose):
+                self.assertEqual(section, ["ok             claude  claims", *shown]
+                                 if verbose else [*shown, "    1 ok"])
+                totals.add(total.split(" (make")[0])
+        self.assertEqual(len(totals), 1)
+        # Against no agent-skills repo (one warning): one ok more, and the one
+        # problem row in place of that warning.
+        self.env["AGENT_SKILLS_DIR"] = str(self.base / "no-agent-skills")
+        self.env["VERBOSE"] = "1"
+        base = [int(n) for n in self.doctor().splitlines()[-1].split() if n.isdigit()]
+        got = [int(n) for n in totals.pop().split() if n.isdigit()]
+        self.assertEqual(got, [base[0] + 1, base[1], base[2], base[3]])
 
     def test_existing_link_and_copy_diagnostics(self):
         (self.home / ".bashrc").symlink_to(ROOT / ".bashrc")

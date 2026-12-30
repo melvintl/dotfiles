@@ -86,12 +86,15 @@ ln -s ~/myprojects/dotfiles/nvim       ~/.config/nvim
 It lists only what needs action: `warn` and `missing` lines. Checks that pass
 (`ok`) and optional tools that are not installed (`skip`: voxtype, StyLua,
 Terraform tooling) are counted per section, and the last line totals every
-check. `make doctor VERBOSE=1` lists them all.
+check. `make doctor VERBOSE=1` lists them all (an empty `VERBOSE`, `0`, `false`,
+`no` and `off` mean quiet; any other value means verbose).
 
 The agent-skills section is that repo's own report, so its problem rows, notes
 and problem count are listed as it prints them (`not linked  pi  tldr`, not
 `warn: ...`). Each problem row counts as a warning in the total, and so does a
-report that fails before its closing count.
+report that did not finish: one whose last line is not its single closing count
+(`N problem(s)`, optionally followed by `;` and more text), or that counts no
+problems but exits non-zero.
 
 It keeps the link, copied-config and agent-skills diagnostics, and reports:
 

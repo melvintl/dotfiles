@@ -31,7 +31,8 @@ Modes:
 Options:
   --dry-run         Print changes that would be made without writing
   -v, --verbose     Also list paths that are already in place, and in doctor
-                    every check (or VERBOSE=1)
+                    every check (or VERBOSE=1; empty, 0, false, no and off
+                    mean quiet, any other value verbose)
   -h, --help        Show this help
 EOF
 }
@@ -48,6 +49,14 @@ while (($#)); do
   esac
   shift
 done
+
+# VERBOSE comes from the environment, so it can hold anything, and `((VERBOSE))`
+# on a word such as `true` is an unbound variable under `set -u`. Make it
+# exactly 0 or 1 once, for every mode.
+case "$VERBOSE" in
+  "" | 0 | [Ff][Aa][Ll][Ss][Ee] | [Nn][Oo] | [Oo][Ff][Ff]) VERBOSE=0 ;;
+  *) VERBOSE=1 ;;
+esac
 
 log() { printf '>> %s\n' "$*"; }
 
@@ -357,22 +366,38 @@ file_status() {
 }
 
 # The agent-skills repo prints its own report: one row per skill ("ok <agent>
-# <skill>" or a problem status), indented continuation lines and "note:" lines
-# that are passed through uncounted, then a footer "<n> problem(s)...". Fold it
+# <skill>" or a problem status), continuation lines indented with a space or a
+# tab and "note:" lines that are passed through uncounted, then a footer: a
+# whole line "<n> problem(s)", optionally followed by ";" and more text. Fold it
 # into the same counts. Its problem rows keep their own format, so they are
-# listed as printed rather than as "warn:" lines. A report without the footer
-# did not finish, which is itself a warning.
+# listed as printed rather than as "warn:" lines.
+# The report finished only if the footer is its last non-blank line and appears
+# once, and a footer of no problems comes with exit status 0 (the linker exits
+# 1 when it counted problems, 0 otherwise). Anything else is itself a warning:
+# a row that merely looks like a footer must not hide a linker that failed.
 agent_skills_status() {
-  local output line code=0 finished=0
+  local output line code=0 footers=0 footer_last=0 footer_zero=0 finished=0
+  local footer_re='^([0-9]+) problem\(s\)(;.*)?$'
+  local tab=$'\t'
   output=$(bash "$AGENT_SKILLS/bin/link.sh" --doctor) || code=$?
   while IFS= read -r line; do
-    if [[ "$line" =~ ^[0-9]+\ problem\(s\) ]]; then
-      finished=1
-      if ((VERBOSE)) || [[ "$line" != "0 problem(s)"* ]]; then
+    line=${line%$'\r'}
+    if [[ "$line" =~ ^[[:space:]]*$ ]]; then
+      continue
+    fi
+    if [[ "$line" =~ $footer_re ]]; then
+      footers=$((footers + 1))
+      footer_last=1
+      footer_zero=0
+      if [[ "${BASH_REMATCH[1]}" =~ ^0+$ ]]; then
+        footer_zero=1
+      fi
+      if ((VERBOSE || !footer_zero)); then
         printf '%s\n' "$line"
       fi
       continue
     fi
+    footer_last=0
     case "$line" in
       ok\ *)
         DOC_OK=$((DOC_OK + 1)) SECTION_OK=$((SECTION_OK + 1))
@@ -380,14 +405,16 @@ agent_skills_status() {
           printf '%s\n' "$line"
         fi
         ;;
-      "") ;;
-      note:* | " "*) printf '%s\n' "$line" ;;
+      note:* | " "* | "$tab"*) printf '%s\n' "$line" ;;
       *)
         DOC_WARN=$((DOC_WARN + 1))
         printf '%s\n' "$line"
         ;;
     esac
   done <<<"$output"
+  if ((footers == 1 && footer_last)) && ! ((footer_zero && code)); then
+    finished=1
+  fi
   if ((!finished)); then
     report warn "agent-skills report did not finish (exit $code); run 'make doctor' in $AGENT_SKILLS"
   fi
