@@ -230,7 +230,7 @@ for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] 
 				};
 			})()`);
 			await tab.goto(`${base}/${charts3.name}`, { width: 1024, height: 800, settle: 600 });
-			const wide = await tab.eval<{ scroll: number; inner: number; table: number }>(`({ scroll: document.documentElement.scrollWidth, inner: innerWidth, table: document.querySelector("#half .pv-sr table").rows.length })`);
+			const wide = await tab.eval<{ scroll: number; inner: number; table: number }>(`({ scroll: document.documentElement.scrollWidth, inner: innerWidth, table: document.querySelector("#half div.pv-sr > table")?.rows.length ?? 0 })`);
 			check(wide.scroll <= wide.inner && wide.table === 8, "the chart's hidden data table does not widen the page at 1024px, and is still there for a screen reader", wide);
 			check(drawn3.ticks.length >= 3 && new Set(drawn3.ticks).size === drawn3.ticks.length && drawn3.ticks.includes("0.001"), "no two ticks of a y axis have the same text when the values are 0.001 to 0.004", drawn3.ticks);
 			check(drawn3.overlap === 0, "the names of three events one step apart do not print over each other", drawn3.overlap);

@@ -309,6 +309,8 @@
 		hidden.className = "pv-sr";
 		hidden.dataset.pvChartPart = "";
 		const out = hidden.appendChild(document.createElement("table"));
+		// The table keeps the class too, for style sheets and scripts that look for "table.pv-sr".
+		out.className = "pv-sr";
 		const head = out.createTHead().insertRow();
 		head.append(Object.assign(document.createElement("th"), { textContent: "" }), ...series.map((s) => Object.assign(document.createElement("th"), { textContent: s.name })));
 		const body = out.createTBody();

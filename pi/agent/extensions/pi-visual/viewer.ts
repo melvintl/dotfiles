@@ -102,9 +102,10 @@ const VIEWER_JS = String.raw`
 	let byName = false;
 	const STORE_ADDRESS_MAX = 1500000;
 	// The first version of this page seen to read large state from the frame's name (it says so when ready).
-	const namedKey = "pv-named:" + page.id;
-	let namedSince = 0;
-	try { namedSince = Number(localStorage.getItem(namedKey)) || 0; } catch {}
+	// Kept for all pages under one key (page id to version), the 300 most recent.
+	const namedKey = "pv-named";
+	const namedAll = () => { try { const all = JSON.parse(localStorage.getItem(namedKey) || "{}"); return all && typeof all === "object" && !Array.isArray(all) ? all : {}; } catch { return {}; } };
+	let namedSince = Number(namedAll()[page.id]) || 0;
 	const api = async (path, body) => {
 		const response = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : undefined);
 		const data = await response.json().catch(() => ({}));
@@ -246,7 +247,17 @@ const VIEWER_JS = String.raw`
 		const message = event.data;
 		if (message.type === "pv-ready") {
 			if (message.title) document.title = message.title;
-			if (message.named && (!namedSince || shown < namedSince)) { namedSince = shown; try { localStorage.setItem(namedKey, String(shown)); } catch {} }
+			if (message.named && (!namedSince || shown < namedSince)) {
+				namedSince = shown;
+				try {
+					const all = namedAll();
+					delete all[page.id];
+					all[page.id] = shown;
+					const ids = Object.keys(all);
+					for (const old of ids.slice(0, Math.max(0, ids.length - 300))) delete all[old];
+					localStorage.setItem(namedKey, JSON.stringify(all));
+				} catch {}
+			}
 			if (place.y) send({ type: "pv-restore", y: place.y, anchor: place.anchor });
 			pins();
 			if (noting) send({ type: "pv-note-mode", on: true });
