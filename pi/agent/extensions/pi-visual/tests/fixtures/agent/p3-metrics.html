@@ -1,0 +1,31 @@
+<p class="pv-lead"><strong>p95 latency fell after the cache shipped in week 5, and error rate did not move.</strong> Illustrative weekly figures.</p>
+<div class="pv-kpis">
+  <section class="pv-kpi"><p>p95 latency, week 8</p><span class="value">42 <small>ms, from 118 ms</small></span></section>
+  <section class="pv-kpi"><p>Error rate, week 8</p><span class="value">0.4 <small>%, from 0.4 %</small></span></section>
+  <section class="pv-kpi"><p>Cache hit ratio, week 8</p><span class="value">81 <small>%</small></span></section>
+</div>
+<figure class="pv-figure">
+  <div style="position:relative;height:360px"><canvas id="latency" role="img" aria-label="Line chart of weekly p95 latency in milliseconds, weeks 1 to 8. It stays near 118 until week 4, then drops to 42 by week 8."></canvas></div>
+  <figcaption>Weekly p95 latency (ms). The cache shipped at the start of week 5. Illustrative data: 118, 121, 117, 119, 74, 51, 44, 42.</figcaption>
+</figure>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<script>
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+new Chart(document.getElementById("latency"), {
+  type: "line",
+  data: {
+    labels: ["W1", "W2", "W3", "W4", "W5", "W6", "W7", "W8"],
+    datasets: [{ label: "p95 latency (ms)", data: [118, 121, 117, 119, 74, 51, 44, 42], borderColor: css("--cyan"), backgroundColor: css("--cyan"), tension: 0.2 }]
+  },
+  options: {
+    maintainAspectRatio: false,
+    animation: false,
+    plugins: { legend: { labels: { color: css("--fg") } } },
+    scales: {
+      x: { ticks: { color: css("--soft") }, grid: { color: css("--line") } },
+      y: { beginAtZero: true, ticks: { color: css("--soft") }, grid: { color: css("--line") }, title: { display: true, text: "ms", color: css("--soft") } }
+    }
+  }
+});
+</script>
+<p class="pv-sources">All values are illustrative.</p>

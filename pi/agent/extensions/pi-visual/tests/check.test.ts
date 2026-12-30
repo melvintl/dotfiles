@@ -1,0 +1,180 @@
+/**
+ * The browser check, on real pages through the real pipeline (saveVisual + checkVisual).
+ * Needs Chrome. Without one the section is skipped, unless PI_VISUAL_CHECK=1 (CI) demands it.
+ */
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { saveVisual, type Kind } from "../core.ts";
+import { checkMessage, checkVisual, foldFindings, type VisualCheck } from "../check.ts";
+import { check, section, state, tempDir } from "./harness.ts";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = dirname(HERE);
+
+function body(file: string): { title: string; summary?: string; html: string } {
+	const raw = readFileSync(file, "utf8");
+	const head = /^<!--\s*title:\s*(.*?)(?:\s*\|\s*summary:\s*(.*?))?\s*-->\n/.exec(raw);
+	return { title: head?.[1] ?? basename(file, ".html"), summary: head?.[2], html: head ? raw.slice(head[0].length) : raw };
+}
+
+export async function run(): Promise<void> {
+	section("check: when no browser check can run");
+	const dir = tempDir("check");
+	const plain = saveVisual(dir, { title: "Plain", html: "<p>x</p>" });
+	const env = { check: process.env.PI_VISUAL_CHECK, browser: process.env.PI_VISUAL_BROWSER };
+	const restore = () => {
+		if (env.check === undefined) delete process.env.PI_VISUAL_CHECK; else process.env.PI_VISUAL_CHECK = env.check;
+		if (env.browser === undefined) delete process.env.PI_VISUAL_BROWSER; else process.env.PI_VISUAL_BROWSER = env.browser;
+	};
+	try {
+		process.env.PI_VISUAL_CHECK = "0";
+		const off = await checkVisual(plain.file);
+		check(off.status === "skipped" && off.skipKind === "disabled" && /Do not claim browser verification/.test(checkMessage(off)), "PI_VISUAL_CHECK=0 skips, and the message says not to claim verification");
+		process.env.PI_VISUAL_CHECK = "1";
+		process.env.PI_VISUAL_BROWSER = join(dir, "missing-chrome");
+		const missing = await checkVisual(plain.file);
+		check(missing.status === "skipped" && missing.skipKind === "unavailable" && missing.screenshots.length === 0 && existsSync(plain.file), "a missing browser is a skip that keeps the page");
+		process.env.PI_VISUAL_BROWSER = process.execPath;
+		const broken = await checkVisual(plain.file);
+		check(broken.status === "skipped" && broken.skipKind === "failed", "a program that is not a browser is a failed check, not a missing browser", broken);
+	} finally {
+		restore();
+	}
+	const aborted = new AbortController();
+	aborted.abort();
+	const cancelled = await checkVisual(plain.file, aborted.signal);
+	check(cancelled.status === "skipped" && cancelled.skipKind === "cancelled", "a cancelled check reports a skip");
+	check(foldFindings([[2, "g", "a"], [2, "g", "b"], [0, "first", "x", "do y"], [2, "g", "c"], [2, "g", "d"], [2, "g", "e"]]).join("|") === "first: x. Fix: do y|5× g: a; b; c; d (+1 more)", "findings are ordered by severity and repeats fold into one line", foldFindings([[2, "g", "a"], [2, "g", "b"], [0, "first", "x", "do y"], [2, "g", "c"], [2, "g", "d"], [2, "g", "e"]]));
+
+	const probe = await checkVisual(plain.file, undefined, { captures: "none" });
+	if (probe.status === "skipped") {
+		const required = process.env.PI_VISUAL_CHECK === "1" || Boolean(process.env.PI_VISUAL_BROWSER);
+		check(!required, `a browser is required here and the check was skipped: ${probe.reason}`);
+		state.skipped.push(`browser checks (${probe.reason})`);
+		return;
+	}
+
+	const run1 = async (input: { title: string; summary?: string; html: string }, kind?: Kind, captures: "all" | "first" | "none" = "none"): Promise<{ result: VisualCheck; file: string; message: string }> => {
+		const saved = saveVisual(dir, { ...input, kind });
+		const result = await checkVisual(saved.file, undefined, { outDir: join(dir, "_pv", saved.id, "captures"), captures });
+		return { result, file: saved.file, message: checkMessage(result) };
+	};
+	const page = (html: string, kind?: Kind) => run1({ title: "Probe page", html }, kind);
+	const clean = (label: string, got: { result: VisualCheck }) => check(got.result.status === "checked" && got.result.issues.length === 0, label, got.result.issues.length ? got.result.issues : got.result.reason);
+	const reports = (label: string, got: { result: VisualCheck; message: string }, ...patterns: RegExp[]) => {
+		const missing = patterns.filter((pattern) => !got.result.issues.some((issue) => pattern.test(issue)));
+		check(got.result.status === "checked" && missing.length === 0, label, missing.length ? `missing ${missing.join(" , ")} in ${JSON.stringify(got.result.issues)}` : got.result.reason);
+		check(got.result.issues.every((issue) => got.message.includes(issue)), `${label}: every issue is in the text the model reads`);
+	};
+
+	section("check: the skill's own templates and good pages are clean");
+	const KIND_OF: Record<string, Kind> = { metrics: "dashboard", report: "document", deck: "deck", tool: "app", mock: "mock" };
+	for (const name of readdirSync(join(ROOT, "skills", "visual", "templates")).filter((file) => file.endsWith(".html")).sort()) {
+		const got = await run1(body(join(ROOT, "skills", "visual", "templates", name)), KIND_OF[name.slice(0, -5)]);
+		clean(`template ${name}: no issues`, got);
+		check(got.result.selfContained === true, `template ${name}: draws with the network cut`, got.result.notes);
+	}
+	for (const name of ["output/01-system", "output/02-comparison", "output/04-stepper", "output/05-graph", "output/07-interactive", "output/11-good-chart", "output/12-good-sequence", "agent/p1-system", "agent/p2-compare", "agent/p3-metrics", "agent/p4-flow", "agent/p5-tool", "agent/e1-prose-details", "agent/e4-escaped-tags", "agent/e5-tag-in-script", "agent/e6-header-thead"]) {
+		clean(`fixture ${name}: no issues`, await run1(body(join(HERE, "fixtures", `${name}.html`))));
+	}
+	let rejected = "";
+	try { saveVisual(dir, body(join(HERE, "fixtures", "agent", "p1-system-rejected.html"))); } catch (error) { rejected = (error as Error).message; }
+	check(!rejected, "a body with tag names inside a script string (once refused) is accepted", rejected);
+
+	section("check: what it must catch");
+	const blind = await run1(body(join(HERE, "fixtures", "output", "10-blind-contrast-clip.html")), undefined, "all");
+	reports("contrast, clipping and overlap", blind, /low contrast text: .*Muted label 2\.5:1/, /low contrast text: .*Invisible on panel/, /text is cut off by its box: .*Clipped card.*Clipped line/, /text overlaps text: .*Overlapping HTML label/, /page overflows horizontally/);
+	check(blind.result.notes.some((note) => /light\/print palette/.test(note)), "the light palette is checked too", blind.result.notes);
+	check(blind.result.captions.some((caption) => /1024px.*light/.test(caption)) && blind.result.captions[0].includes("as the reader sees it") && blind.result.screenshots.every((file) => existsSync(file)), "images show the page as the reader sees it, and a small-laptop light view", blind.result.captions);
+	const many = await run1(body(join(HERE, "fixtures", "agent", "e2-many-issues.html")));
+	reports("many issues", many, /^JavaScript: ReferenceError/, /label below 12px/, /accessible name/);
+	check(/^JavaScript/.test(many.result.issues[0]) && many.result.issues.length <= 8, "errors come first and 40 repeats are a handful of lines", many.result.issues.map((issue) => issue.slice(0, 40)));
+	reports("an <h1> in the body", await run1(body(join(HERE, "fixtures", "agent", "e3-own-h1.html"))), /own <h1>/);
+	reports("long prose in an explainer", await run1(body(join(HERE, "fixtures", "agent", "e1-prose-open.html"))), /more than 150 words/);
+	reports("pv.graph spec mistakes", await run1(body(join(HERE, "fixtures", "agent", "e7-graph-errors.html"))), /unknown node "b"/, /spec\.label is required/, /no element matches #g3-missing/);
+	const report = await run1(body(join(HERE, "fixtures", "output", "06-report.html")));
+	reports("a line through a box, a label on a line", report, /line passes through a box/, /text sits on a line/);
+	check(!report.result.issues.some((issue) => /pv\.graph layout/.test(issue)), "pv.graph's own layout of that page is not an issue", report.result.issues);
+	// The flow starts at checkVisual(file): it must sit above or left of everything it leads to.
+	const baked = JSON.parse(/<script type="application\/json" id="pv-baked">(.*?)<\/script>/s.exec(readFileSync(report.file, "utf8"))?.[1] ?? "{}");
+	const drawing: string = (Object.values(baked.graphs ?? {})[0] as { html: string }[] | undefined)?.[0]?.html ?? "";
+	const at = (id: string) => { const m = new RegExp(`data-id="${id}"><rect[^>]* x="([\\d.]+)" y="([\\d.]+)"`).exec(drawing); return m ? { x: Number(m[1]), y: Number(m[2]) } : undefined; };
+	const start = at("cv");
+	const rest = ["p390", "p1280", "ins", "hide"].map(at);
+	check(start && rest.every((node) => node && (node.y > start.y || node.x > start.x)), "pv.graph puts the first node above or left of the steps it leads to", { start, rest });
+	const drawnWidth = Number(/viewBox="0 0 ([\d.]+)/.exec(drawing)?.[1] ?? 0);
+	check(drawnWidth >= 606, `and the drawing fills at least half of the 1212px figure (${drawnWidth}px)`);
+
+	const zones = await page(`<figure class="pv-figure" id="z"><figcaption>One box in a zone with a long name.</figcaption></figure><script>pv.graph("#z", { label: "A zone whose title is wider than its content", groups: [{ id: "g", label: "Headless Chrome, throwaway profile, one per check" }, { id: "h", label: "pi" }], nodes: [{ id: "a", label: "Tool", group: "h" }, { id: "b", label: "Page", group: "g" }], edges: [{ from: "a", to: "b", label: "loads" }] });</script>`);
+	clean("a pv.graph zone title wider than its content stays inside the zone", zones);
+
+	section("check: pages that misbehave still get a report");
+	reports("alert() on load", await page(`<p>x</p><script>alert("hello"); confirm("sure?");</script>`, "document"), /opens a dialog on load: alert\("hello"\)/);
+	const started = Date.now();
+	const loop = await page(`<p>before</p><script>while (true) {}</script><p>after</p>`, "document");
+	reports("an endless loop", loop, /a script did not finish/);
+	check(Date.now() - started < 30_000, `and it is reported within 30 s (${Date.now() - started} ms)`);
+	reports("navigating away on load", await page(`<p>x</p><script>location.href = "https://example.com/";</script>`, "document"), /navigat/i);
+	reports("localStorage, which the served page does not have", await page(`<p>x</p><script>localStorage.setItem("k", "v");</script>`, "document"), /localStorage.*pv\.store/s);
+	clean("pv.store instead", await page(`<p id="o">x</p><script>pv.store.set("k", 1); document.getElementById("o").textContent = String(pv.store.get("k"));</script>`, "document"));
+	reports("Mermaid that cannot parse", await page(`<figure class="pv-figure"><pre class="mermaid">flowchart LR\n  A[one --> B</pre><figcaption>Broken.</figcaption></figure><script type="module">import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs"; mermaid.initialize({ startOnLoad: true });</script>`), /Mermaid/);
+	const never = await run1({ title: "Never renders", html: `<figure class="pv-figure"><pre class="mermaid">flowchart LR\n  A --> B</pre><figcaption>No script ever draws this.</figcaption></figure>` }, undefined, "first");
+	reports("a Mermaid block that nothing renders", never, /Mermaid did not render/);
+	check(never.result.status === "checked" && never.result.screenshots.length >= 1, "and it is a report with an image, not a skip");
+	const rawSvg = `<figure class="pv-figure"><svg viewBox="0 0 400 80" role="img" aria-label="Two labels"><rect x="10" y="10" width="160" height="50" fill="none" stroke="currentColor"/><text x="24" y="42" font-size="16">Plain label</text><text x="220" y="42" font-size="16" fill="#30343c">Dark on dark</text></svg><figcaption>Unstyled SVG text takes the page colour.</figcaption></figure>`;
+	const svgText = await page(rawSvg);
+	reports("SVG text filled with a background colour", svgText, /low contrast text: .*Dark on dark/);
+	check(!svgText.result.issues.some((issue) => /Plain label/.test(issue)), "SVG text with no fill is drawn in the page's text colour, not black", svgText.result.issues);
+	reports("a CDN file that does not exist", await page(`<p>x</p><script src="https://cdn.jsdelivr.net/npm/this-package-does-not-exist-pv@9.9.9/x.js"></script>`, "document"), /CDN file could not be loaded/);
+	reports("a fetch the page is not allowed to make", await page(`<p>x</p><script>fetch("https://example.com/data.json").catch((e) => console.error("fetch failed", e.message));</script>`, "document"), /example\.com|Content Security Policy|fetch failed/);
+
+	section("check: kinds");
+	const prose = `<p class="pv-lead"><strong>A report.</strong> It is mostly words.</p><h2>Findings</h2>${"<p>" + "The cache reduced read latency because fewer requests reach the database. ".repeat(14) + "</p>"}<h2>Method</h2><p>Measured over one week.</p><h2>Limits</h2><p>One region only.</p>`;
+	clean("a document may be prose", await page(prose, "document"));
+	reports("the same prose as an explainer", await page(prose), /150 words|no drawing/);
+	clean("an app needs no drawing", await page(`<label>Bytes <input id="n" type="number" value="1024"></label><output id="o">1 KiB</output><script>n.oninput = () => { o.textContent = (n.value / 1024) + " KiB"; };</script>`, "app"));
+	clean("a deck", await page(`<section class="pv-slide"><h2>One point</h2><p>Said once.</p></section><section class="pv-slide"><h2>Next point</h2><p>Also once.</p></section>`, "deck"));
+	const mock = await page(`<div style="padding:40px;background:#f6f3ee;color:#1d1b18;font-family:Georgia,serif"><h1>Sign in</h1><button style="background:#1d1b18;color:#f6f3ee;border:0;padding:10px 18px">Continue</button></div>`, "mock");
+	clean("a mock may have its own h1 and its own light palette", mock);
+	check(/dashboard|document|mock/.test(mock.message) && mock.message.includes("mock page"), "the report names the kind it judged by");
+
+	section("check: the saved file stands alone");
+	const graph = await run1(body(join(HERE, "fixtures", "output", "05-graph.html")));
+	const graphHtml = readFileSync(graph.file, "utf8");
+	check(graph.result.selfContained === true && graphHtml.includes('id="pv-baked"') && /"graphs":\{"[0-9a-f]{8}"/.test(graphHtml), "a pv.graph page carries its laid-out drawing and draws with the network cut");
+	const graphBaked = JSON.parse(/<script type="application\/json" id="pv-baked">(.*?)<\/script>/s.exec(graphHtml)?.[1] ?? "{}");
+	const graphDrawing: string = (Object.values(graphBaked.graphs ?? {})[0] as { html: string }[] | undefined)?.[0]?.html ?? "";
+	check(/<svg[^>]*role="group"/.test(graphDrawing) && graphDrawing.includes("data-pv-hint") && /Show all<\/button>/.test(graphDrawing) && /<g[^>]*role="button"[^>]*aria-label="/.test(graphDrawing), "an explorable graph is a group of named buttons with a visible hint and a reset button, not a single image", graphDrawing.slice(0, 300));
+	const chartjs = await run1(body(join(HERE, "fixtures", "output", "03-metrics.html")));
+	const chartHtml = readFileSync(chartjs.file, "utf8");
+	check(chartjs.result.selfContained === true && !/<script[^>]*\ssrc="https:\/\/cdn\.jsdelivr\.net\/npm\/chart\.js/.test(chartHtml) && chartHtml.includes('<script data-pv-src="https://cdn.jsdelivr.net/npm/chart.js@4"'), "a classic CDN script is copied into the file at publish, so the chart draws offline", chartjs.result.notes);
+	clean("and that page has no issues", chartjs);
+	const sequence = await run1(body(join(HERE, "fixtures", "agent", "p4-flow.html")));
+	check(sequence.result.selfContained === true && sequence.result.notes.some((note) => /Mermaid loads from the CDN.*saved at publish/.test(note)) && readFileSync(sequence.file, "utf8").includes('"mermaid":{"'), "a Mermaid page keeps a saved drawing for when the CDN cannot be reached, and the report says so", sequence.result.notes);
+	const three = await page(`<canvas id="c" width="300" height="150" aria-label="cube" role="img"></canvas><script type="module">import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js"; document.getElementById("c").dataset.ok = String(Boolean(THREE.Scene));</script>`, "app");
+	check(three.result.selfContained === false && three.result.notes.some((note) => /needs the network when viewed.*three/.test(note)), "a page that imports a module from the CDN is reported as needing the network", three.result.notes);
+
+	section("check: images and cleanup");
+	const tmpBefore = readdirSync(tmpdir()).filter((name) => name.startsWith("pi-visual-chrome-") || name.startsWith("pi-visual-check-")).length;
+	const first = await run1({ title: "Captures", html: "<p class=\"pv-lead\">x</p>" }, "document", "first");
+	check(first.result.screenshots.length === 1 && dirname(first.result.screenshots[0]).endsWith("captures") && first.result.thumb && existsSync(first.result.thumb), "captures: first returns one image, in the page's own captures folder, plus a thumbnail");
+	const none = await run1({ title: "Captures", html: "<p class=\"pv-lead\">x</p>" }, "document", "none");
+	check(none.result.screenshots.length === 0 && none.result.status === "checked", "captures: none still checks");
+	const tmpAfter = readdirSync(tmpdir()).filter((name) => name.startsWith("pi-visual-chrome-") || name.startsWith("pi-visual-check-")).length;
+	check(tmpAfter <= tmpBefore, `no browser profile or image directory is left in the temp dir (${tmpBefore} before, ${tmpAfter} after)`);
+	for (let i = 0; i < 5; i++) mkdirSync(join(tmpdir(), `pi-visual-check-old${i}`), { recursive: true });
+	const loose = await checkVisual(first.file);
+	const left = readdirSync(tmpdir()).filter((name) => name.startsWith("pi-visual-check-"));
+	check(loose.screenshots.length > 0 && left.length <= 4, `without an output folder, old image directories are pruned (${left.length} left)`);
+	for (const name of left) rmSync(join(tmpdir(), name), { recursive: true, force: true });
+	const stop = new AbortController();
+	const pending = checkVisual(first.file, stop.signal);
+	setTimeout(() => stop.abort(), 300);
+	const stopped = await pending;
+	check(stopped.status === "skipped" && stopped.skipKind === "cancelled", "cancelling a running check stops Chrome and reports a skip", stopped.reason);
+	writeFileSync(join(dir, "not-a-page.txt"), "x");
+	const noFile = await checkVisual(join(dir, "2026-01-01-0000-missing.html"));
+	check(noFile.status === "skipped" || noFile.issues.length > 0, "a missing file cannot crash the check");
+}

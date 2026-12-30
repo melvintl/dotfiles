@@ -1,0 +1,58 @@
+<!-- title: TCP three-way handshake | summary: Each side must see its own sequence number acknowledged before data flows; step through SYN, SYN-ACK and ACK. -->
+<p class="pv-lead"><strong>Each side waits to see its own sequence number acknowledged.</strong> Three segments are the fewest that let both do so.</p>
+<figure class="pv-figure" id="tcp-replay">
+  <div class="pv-scroll" tabindex="0" role="region" aria-label="Handshake replay, scroll horizontally">
+    <svg class="pv-diagram" style="--pv-min-width:820px" viewBox="0 0 940 330" role="img" aria-label="Client sends SYN with sequence 100. Server answers SYN-ACK with sequence 300 and acknowledgement 101. Client answers ACK 301. Both are then established.">
+      <defs><marker id="tcp-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1L9 5L0 9" fill="none" stroke="var(--soft)" stroke-width="1.5"/></marker></defs>
+      <path d="M150 90V310M790 90V310" fill="none" stroke="var(--line)" stroke-width="1.5"/>
+      <g marker-end="url(#tcp-arrow)">
+        <path class="pv-edge" id="syn" d="M150 130L790 170"/>
+        <path class="pv-edge" id="synack" d="M790 195L150 235"/>
+        <path class="pv-edge" id="ack" d="M150 260L790 300"/>
+      </g>
+      <text class="pv-edge-label" x="470" y="134" text-anchor="middle">SYN seq=100</text>
+      <text class="pv-edge-label" x="470" y="199" text-anchor="middle">SYN-ACK seq=300 ack=101</text>
+      <text class="pv-edge-label" x="470" y="264" text-anchor="middle">ACK ack=301</text>
+      <g data-pv-node><rect class="pv-node" x="40" y="20" width="220" height="70" rx="6"/><text class="pv-label" x="60" y="50">Client</text><text class="pv-note" x="60" y="74" id="client-state">ESTABLISHED</text></g>
+      <g data-pv-node><rect class="pv-node" x="680" y="20" width="220" height="70" rx="6"/><text class="pv-label" x="700" y="50">Server</text><text class="pv-note" x="700" y="74" id="server-state">ESTABLISHED</text></g>
+    </svg>
+  </div>
+  <div class="pv-controls" hidden>
+    <button type="button" id="tcp-prev">Previous</button>
+    <label for="tcp-step">Step</label>
+    <input id="tcp-step" type="range" min="0" max="3" value="3">
+    <button type="button" id="tcp-next">Next</button>
+    <button type="button" id="tcp-all">Overview</button>
+  </div>
+  <p id="tcp-caption" aria-live="polite">Complete handshake: SYN, SYN-ACK, ACK.</p>
+  <figcaption>Sequence numbers are illustrative. Loss, retransmission, SYN cookies and simultaneous open are omitted. Without JavaScript the full exchange stays visible.</figcaption>
+</figure>
+<style>
+  #tcp-replay .pv-controls[hidden] { display: none; }
+</style>
+<script>
+const tcp = document.getElementById("tcp-replay");
+const tcpSlider = tcp.querySelector("#tcp-step");
+const tcpStages = [
+  { edge: "syn", client: "SYN-SENT", server: "LISTEN", text: "1 / 3 · The client picks seq=100 and sends SYN." },
+  { edge: "synack", client: "SYN-SENT", server: "SYN-RECEIVED", text: "2 / 3 · The server acknowledges 101 and sends its own seq=300." },
+  { edge: "ack", client: "ESTABLISHED", server: "ESTABLISHED", text: "3 / 3 · The client acknowledges 301. Both numbers are now confirmed." },
+  { edge: null, client: "ESTABLISHED", server: "ESTABLISHED", text: "Complete handshake: SYN, SYN-ACK, ACK." }
+];
+function showTcp(index) {
+  const stage = tcpStages[index];
+  tcpSlider.value = index;
+  tcp.querySelectorAll(".pv-edge").forEach((edge) => edge.classList.toggle("is-key", edge.id === stage.edge));
+  tcp.querySelector("#client-state").textContent = stage.client;
+  tcp.querySelector("#server-state").textContent = stage.server;
+  tcp.querySelector("#tcp-caption").textContent = stage.text;
+  tcp.querySelector("#tcp-prev").disabled = index === 0;
+  tcp.querySelector("#tcp-next").disabled = index === 3;
+}
+tcpSlider.addEventListener("input", () => showTcp(Number(tcpSlider.value)));
+tcp.querySelector("#tcp-prev").addEventListener("click", () => showTcp(Math.max(0, Number(tcpSlider.value) - 1)));
+tcp.querySelector("#tcp-next").addEventListener("click", () => showTcp(Math.min(3, Number(tcpSlider.value) + 1)));
+tcp.querySelector("#tcp-all").addEventListener("click", () => showTcp(3));
+tcp.querySelector(".pv-controls").hidden = false;
+showTcp(3);
+</script>

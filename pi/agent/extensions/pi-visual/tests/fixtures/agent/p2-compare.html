@@ -1,0 +1,68 @@
+<p class="pv-lead"><strong>Rebase rewrites your commits; merge adds one.</strong> Both end with the same files. They differ in what history says happened.</p>
+<div class="pv-columns">
+  <figure class="pv-figure">
+    <p class="pv-eyebrow">git merge main</p>
+    <div class="pv-scroll" tabindex="0" role="region" aria-label="History after merge, scroll horizontally">
+      <svg class="pv-diagram" viewBox="0 0 440 220" role="img" aria-label="After merge: commits A, B on main and X, Y on the branch are kept; a new merge commit M has two parents, B and Y.">
+        <defs><marker id="m-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1L9 5L0 9" fill="none" stroke="var(--soft)" stroke-width="1.5"/></marker></defs>
+        <g marker-end="url(#m-arrow)">
+          <path class="pv-edge" d="M150 60H90"/>
+          <path class="pv-edge" d="M150 160H60V80"/>
+          <path class="pv-edge" d="M250 160H190"/>
+          <path class="pv-edge is-key" d="M350 90V60H190"/>
+          <path class="pv-edge is-key" d="M350 130V160H290"/>
+        </g>
+        <text class="pv-edge-label" x="250" y="48">parent 1</text>
+        <text class="pv-edge-label" x="300" y="190">parent 2</text>
+        <g data-pv-node><circle class="pv-node" cx="60" cy="60" r="20"/><text class="pv-label" x="54" y="66">A</text></g>
+        <g data-pv-node><circle class="pv-node" cx="170" cy="60" r="20"/><text class="pv-label" x="164" y="66">B</text></g>
+        <g data-pv-node><circle class="pv-node" cx="170" cy="160" r="20"/><text class="pv-label" x="164" y="166">X</text></g>
+        <g data-pv-node><circle class="pv-node" cx="270" cy="160" r="20"/><text class="pv-label" x="264" y="166">Y</text></g>
+        <g data-pv-node><circle class="pv-node is-key" cx="350" cy="110" r="20"/><text class="pv-label" x="343" y="116">M</text></g>
+        <text class="pv-note" x="20" y="24">main</text>
+        <text class="pv-note" x="110" y="208">feature</text>
+      </svg>
+    </div>
+    <figcaption>X and Y keep their hashes. M records that two lines of work joined.</figcaption>
+  </figure>
+  <figure class="pv-figure">
+    <p class="pv-eyebrow">git rebase main</p>
+    <div class="pv-scroll" tabindex="0" role="region" aria-label="History after rebase, scroll horizontally">
+      <svg class="pv-diagram" viewBox="0 0 440 220" role="img" aria-label="After rebase: X and Y are replaced by copies X' and Y' on top of B; the originals are unreachable.">
+        <defs><marker id="r-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1L9 5L0 9" fill="none" stroke="var(--soft)" stroke-width="1.5"/></marker></defs>
+        <g marker-end="url(#r-arrow)">
+          <path class="pv-edge" d="M150 60H90"/>
+          <path class="pv-edge is-key" d="M250 60H190"/>
+          <path class="pv-edge is-key" d="M350 60H290"/>
+          <path class="pv-edge is-async" d="M150 160H60V80"/>
+          <path class="pv-edge is-async" d="M250 160H190"/>
+        </g>
+        <g data-pv-node><circle class="pv-node" cx="60" cy="60" r="20"/><text class="pv-label" x="54" y="66">A</text></g>
+        <g data-pv-node><circle class="pv-node" cx="170" cy="60" r="20"/><text class="pv-label" x="164" y="66">B</text></g>
+        <g data-pv-node><circle class="pv-node is-key" cx="270" cy="60" r="20"/><text class="pv-label" x="262" y="66">X'</text></g>
+        <g data-pv-node><circle class="pv-node is-key" cx="370" cy="60" r="20"/><text class="pv-label" x="362" y="66">Y'</text></g>
+        <g data-pv-node><circle class="pv-node" cx="170" cy="160" r="20" stroke-dasharray="4 4"/><text class="pv-label" x="164" y="166">X</text></g>
+        <g data-pv-node><circle class="pv-node" cx="270" cy="160" r="20" stroke-dasharray="4 4"/><text class="pv-label" x="264" y="166">Y</text></g>
+        <text class="pv-note" x="20" y="24">main + feature</text>
+        <text class="pv-note" x="110" y="208">old commits, unreachable</text>
+      </svg>
+    </div>
+    <figcaption>X' and Y' are new commits with new hashes. Anyone who pulled X and Y now has different history.</figcaption>
+  </figure>
+</div>
+<section class="pv-section">
+  <h2>Choose by who else has the branch</h2>
+  <div class="pv-scroll" tabindex="0" role="region" aria-label="Merge and rebase compared, scroll horizontally">
+    <table class="pv-table">
+      <thead><tr><th>Criterion</th><th>Merge</th><th>Rebase</th></tr></thead>
+      <tbody>
+        <tr><td>Existing commit hashes</td><td><span class="pv-chip ok">kept</span></td><td><span class="pv-chip risk">replaced</span></td></tr>
+        <tr><td>History shape</td><td>Branching, with a merge commit</td><td>Linear</td></tr>
+        <tr><td>Safe on a shared branch</td><td><span class="pv-chip ok">yes</span></td><td><span class="pv-chip warn">needs force-push</span></td></tr>
+        <tr><td>Conflicts resolved</td><td>Once, in M</td><td>Per replayed commit</td></tr>
+        <tr><td>git bisect</td><td>Works; merge commits can be skipped</td><td>Works on a straight line</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+<p class="pv-sources">Source: <a href="https://git-scm.com/book/en/v2/Git-Branching-Rebasing">Pro Git, 3.6 Rebasing</a>. Diagrams are simplified: arrows point from a commit to its parent.</p>

@@ -1,25 +1,106 @@
 # pi-visual
 
-Lets pi answer with a page instead of prose: concept maps, flows, charts, force
-graphs, interactive explainers, 3D scenes. The model calls
-`render_ui(title, html, summary?)` and gets back a URL. The optional plain-text
-summary (at most 240 characters) appears below the title in the index and in the
-page's description metadata. Pages without summaries remain supported.
+Lets pi answer with a page and keep working on it: diagrams and visual
+explanations, reports, dashboards, slide decks, design mocks and small tools.
+A page has a stable id and URL; every publish is a numbered version; the reader
+can leave notes on it in the browser and the agent receives them.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `render_ui` | Publish a new page from a body (`html`, or `file` on disk), or the next version of an existing one (`page` + `base_version`). Takes `kind`, `summary`, `files`, `captures` |
+| `edit_ui` | Publish the next version by exact-string replacements in the body source. All edits apply or none do |
+| `read_ui` | Return a page's state (version, history, files, last check, open notes) and its body source |
+| `list_ui` | Find pages by words, project or session |
+| `delete_ui` | Move a page to the trash (`_pv/.trash`, kept 30 days). Permission: ask |
+| `feedback_ui` | List the reader's notes; mark them resolved with a reply |
+
+A change must name the version it was based on (`base_version`). If the page has
+moved on, the call is refused and names the live version, so two sessions cannot
+overwrite each other. `render_ui` and `edit_ui` return the URL, the id and version,
+the browser-check report and images.
+
+Commands: `/visuals` (this session's pages and the index URL), `/visuals open
+[words]`, `/visuals rm <words>`, `/visuals stop` (stop the page server).
+
+## Files
 
 | File | Role |
 |---|---|
-| `core.ts` | Validates the body, wraps it in the One Dark page shell with a CSP and shared components, saves it, rebuilds `index.html`. No pi imports |
-| `components.ts` | Opt-in diagram, comparison, metric, caption and control styles using the existing tokens |
-| `graph.js` | `pv.graph(target, spec)`, inlined into every page: lays out node-link diagrams from data with ELK (loaded from jsDelivr on first use) and draws them with the shared classes |
-| `check.ts` | Dependency-free Chrome CDP check: runtime errors, layout, drawing defects, whether the page is visual at all, and first-screen plus figures-only captures |
-| `server.ts` | Static `.html`-only server on `127.0.0.1`. A second pi session reuses the running server. No pi imports |
-| `index.ts` | pi wrapper: the `render_ui` tool, the `/visuals` command, and the skill path |
-| `skills/visual/SKILL.md` | Visual-first workflow; matching design/library/graph references and reusable body templates |
-| `smoke.ts` | Core/server checks plus clean and intentionally broken browser fixtures: `node pi/agent/extensions/pi-visual/smoke.ts` |
+| `core.ts` | Validation, storage, versions, edits, attached files, notes, the index. No pi imports |
+| `shell.ts` | Tokens (One Dark and its light counterpart), base and per-kind CSS, the page shell |
+| `components.ts` | Opt-in `.pv-*` component styles |
+| `runtime.js` | Inlined into every page: `pv.file/json/csv`, `pv.store`, contents list, scroll regions, deck keys, the Mermaid stand-in, the bridge to the viewer |
+| `graph.js` | `pv.graph(target, spec)`: node-link diagrams laid out with ELK |
+| `chart.js` | `pv.chart(target, spec)`: line and bar charts as inline SVG, no library |
+| `check.ts`, `inspect.ts` | The browser check (Chrome over a debugging pipe) and the functions it runs inside the page |
+| `server.ts`, `server-main.ts`, `viewer.ts` | The local server, its detached entry point, and the viewer page |
+| `index.ts` | pi wrapper: the tools, `/visuals`, note delivery, the skill path |
+| `skills/visual/` | `SKILL.md` (short core), one guide per kind and the other references, body templates |
+| `smoke.ts`, `tests/` | Tests; see [MAINTAINING.md](MAINTAINING.md) |
 
-Pages go to `~/.pi/agent/visuals/`; `http://localhost:4178/` lists them newest
-first. `/visuals` shows the URL and `/visuals open` opens the newest page.
-`render_ui` is allowed in `pi-permission-system/config.json`.
+## Where pages live
+
+```
+~/.pi/agent/visuals/
+  index.html, index.json            one row per page
+  <id>.html                         the live version: one self-contained file
+  _pv/<id>/meta.json                title, kind, versions, origin (cwd, project, session), last check
+  _pv/<id>/vN.body.html             the body source of every version (what read_ui and edit_ui use)
+  _pv/<id>/vN.html                  rendered files of superseded versions (the last 20)
+  _pv/<id>/files/                   files attached with `files`
+  _pv/<id>/notes.json, thumb.png, captures/
+  _pv/notes.log                     one line per note, watched by sessions
+  _pv/.trash/, _pv/.cache/, _pv/server.log
+```
+
+`<id>` is `YYYY-MM-DD-HHMM-slug`. Pages saved before versions existed (a bare
+`<id>.html`) are listed, served and adopted on their first change.
+
+The live file stands alone: data and images attached with `files` are inlined;
+`pv.graph` drawings and Mermaid drawings are saved into the file after the check
+has rendered them; classic CDN `<script src>` files are copied in. A page that
+imports an ES module from a CDN (Three.js) still needs the network, and the
+check says so.
+
+## Server and viewer
+
+The server binds `127.0.0.1` and normally runs as a small detached process
+(`server-main.ts`), so links keep working after the pi session exits. Sessions
+share it; a session with newer code replaces it; it exits after 72 idle hours
+(`PI_VISUAL_IDLE_HOURS`) or on `/visuals stop`. If it cannot start, the session
+serves in-process and the tool result says the links stop with the session.
+
+| Path | Serves |
+|---|---|
+| `/` | The index: thumbnails, filter box, project filter, pin and delete, grouped by day |
+| `/<id>` | The viewer: the page in a frame, with notes, version picker, print, and reload on new versions |
+| `/<id>.html`, `?v=N` | The page file, or a kept older version |
+| `/api/health`, `/api/pages`, `/api/page`, `/api/events` | Read API for the index and viewer (server-sent events for live reload) |
+| `/api/notes`, `/api/pin`, `/api/delete` | Write API |
+
+Isolation and access:
+
+- Page files are served with `Content-Security-Policy: sandbox` (scripts allowed,
+  no same-origin), so each page runs in an origin of its own: it cannot read
+  another page, call the API, or share `localStorage`. Pages keep state with
+  `pv.store`, which the viewer holds for them.
+- Requests whose `Host` is not localhost, 127.0.0.1 or the `PI_VISUAL_URL` host get
+  421 (DNS rebinding). The API refuses requests from other origins; writes need
+  an `Origin` naming this server and a JSON body, so neither another site nor a
+  published page can write a note.
+- The `x-pi-visual` header is a hash of the directory and the code version, not the path.
+- A port held by something else is an error within about two seconds, including
+  a listener that accepts and never answers.
+
+**Notes.** In the viewer, "Add note" and a click on any part of the page opens a
+note box; the note is stored with what was pointed at (selector, quoted text,
+nearest heading) and the version. The session that made the page watches
+`_pv/notes.log` and receives the note as a message that starts a turn; open
+notes are also repeated in the next tool result for that page. The agent
+answers by changing the page and calling `feedback_ui` with `resolve`; the
+reply shows next to the note.
 
 ## Settings
 
@@ -27,83 +108,61 @@ first. `/visuals` shows the URL and `/visuals open` opens the newest page.
 |---|---|---|
 | `PI_VISUAL_DIR` | `~/.pi/agent/visuals` | Where pages go |
 | `PI_VISUAL_PORT` | `4178` | Server port |
-| `PI_VISUAL_URL` | `http://localhost:<port>` | Base URL in returned links |
-| `PI_VISUAL_BROWSER` | Auto-detected Chrome/Chromium | Browser executable for visual checks; no package install needed |
-| `PI_VISUAL_CHECK` | Enabled | Set to `0` to skip browser checks explicitly |
+| `PI_VISUAL_URL` | `http://localhost:<port>` | Base URL in returned links; its host is also accepted in `Host` |
+| `PI_VISUAL_THEME` | `auto` | `dark` or `light` pins the palette at publish. `auto`: One Dark, light when the system asks for light. Print is always light |
+| `PI_VISUAL_OPEN` | off | `new` opens each new page in the browser when published |
+| `PI_VISUAL_OPEN_CMD` | `open` (macOS), `xdg-open` | Program that opens a URL, for `/visuals open` and `PI_VISUAL_OPEN` |
+| `PI_VISUAL_BROWSER` | Auto-detected Chrome/Chromium | Browser for the check |
+| `PI_VISUAL_CHECK` | on | `0` skips the browser check |
+| `PI_VISUAL_DAEMON` | on | `0` serves from the pi session instead of a detached process |
+| `PI_VISUAL_IDLE_HOURS` | `72` | Idle time after which the detached server exits; `0` never |
 
-For the phone, run `tailscale serve --bg 4178` and set `PI_VISUAL_URL` to the
-`https://<host>.<tailnet>.ts.net` address it prints. Don't bind to `0.0.0.0`.
+To read pages from another machine, front the port with `tailscale serve --bg
+4178` and set `PI_VISUAL_URL` to the address it prints. Do not bind to `0.0.0.0`.
 
-## Visual quality loop
+## Kinds
 
-New pages include opt-in `.pv-*` components. The skill supplies system, before/after,
-metrics, step-through and [trace waterfall](skills/visual/templates/waterfall.html)
-templates, with a focused design guide and library recipes.
-The shell retains One Dark, existing fonts, CSP, output directory and publishing API.
-For broad repository/system explanations, the skill defaults to overview **then**
-implementation mechanisms, concrete paths, state, branches and evidence. Explicit brief
-or narrow requests remain short. [Depth guidance](skills/visual/references/depth.md)
-defines coverage and ordinary-prompt regression checks; rendering tests do not measure
-explanatory completeness.
+`kind` picks the layout and the content rules the check applies.
 
-After saving, `render_ui` starts headless Chrome with a fresh temporary profile and
-uses its debugging pipe (no network debugging port or browser package). It checks the
-page at 1280px (the reading width) with reduced motion and reports, as issues to fix:
+| Kind | Layout | Content rules |
+|---|---|---|
+| `explainer` (default) | Full width, title bar | Must have a drawing; figures must draw; at most 150 words of prose per section outside figures |
+| `document` | Reading column, large title, contents list | None |
+| `dashboard` | Dense, up to 1680px, tiles as panels | None |
+| `deck` | One `.pv-slide` per screen, arrow keys, no title bar | None |
+| `app` | Narrow, roomy controls | None |
+| `mock` | Nothing from the shell: no header, padding or background | None; may have its own `<h1>` |
 
-- layout: page overflow, small, overlapping or out-of-bounds SVG text, text outside
-  its `data-pv-node` box, missing SVG names and captions, clipped Mermaid labels;
-- drawing: text sitting on a line or box border, and lines passing through a box they
-  do not connect to (they read as relationships that do not exist);
-- content: figures that hold only text in boxes, pages with no drawing, sections with
-  more than 150 words of prose outside pictures, prose-heavy pages, Mermaid parse
-  errors, blank canvases, empty diagrams and large empty areas a failed script leaves;
-- runtime and console errors.
+Every kind gets the rendering checks: script errors, hung scripts, dialogs and
+navigation on load, CDN failures, page overflow, contrast (HTML and SVG text),
+text cut off by its box, overlapping text, labels under 12px, text on lines,
+lines through boxes, Mermaid failures, `pv.graph` layout problems, missing
+accessible names and captions.
 
-It also loads the page at 390px; findings there come back as lower-priority notes.
-It returns two kinds of image: the first screen at 1280px, and the whole page with
-every paragraph, list and card outside the figures hidden ("figures only", up to four
-1400px slices). That is the skill's figures-only check as a picture: if those images
-do not answer the question, the page is not yet a visual explanation. Screenshots
-live in a temporary directory, not in the public HTML index. It never uses the
-user's browser profile.
+## The browser check
 
-The agent must inspect the images, fix issues and republish, then test meaningful
-controls separately. These are heuristic checks, not proof of correctness or a
-complete accessibility audit. They do not inspect every animation state, text drawn
-into a canvas, or arbitrary CSS clipping, and an HTML/CSS picture counts as a drawing
-only when it has eight or more painted marks of three words or fewer.
+After saving, the tool starts headless Chrome with a fresh temporary profile
+over a debugging pipe (no debugging port, never the user's profile) and:
 
-Without Chrome/Chromium, after cancellation, or after a bounded timeout, publishing
-still returns the URL with an explicit **Visual check skipped** reason. A saved
-page is not necessarily a verified page. Installing a browser is optional; on
-Windows or a nonstandard installation set `PI_VISUAL_BROWSER` to its executable.
+1. Loads the page at 1280px in the dark palette with the network available,
+   inspects it, and writes the finished drawings and CDN scripts into the file.
+2. Reloads the finished file with the network cut at 1024px in the light
+   palette (also what prints): findings there are "Lower priority" notes.
+3. Reloads it with the network cut at 1280px, dark: this is the report. If the
+   page cannot draw offline, it is judged online and the report says what it needs.
 
-Run `node pi/agent/extensions/pi-visual/smoke.ts` from the repository root. Browser
-fixtures skip explicitly when no browser is available; an explicitly configured
-browser must work. No new dependencies or test runner are required.
+The report lists issues most serious first, folds repeats into one line with a
+count, names the element, and gives the fix. Everything the check found is in
+the text the model reads. Images: the first screen as the reader sees it, the
+whole page in slices, "figures only" slices for explainers (prose hidden), and
+the 1024px light view; `captures: "first"` or `"none"` returns fewer. They are
+kept in `_pv/<id>/captures/` (replaced on the next check), and the first screen
+becomes the index thumbnail.
 
-After editing the extension, run `/reload` to use the new code in an active Pi
-session. Already published pages are not rewritten; new pages get the components.
+Whenever a browser ran there is a report: a page that loops forever, opens a
+dialog, navigates away or uses `localStorage` gets an issue saying so, not a
+skip. Without Chrome, after cancellation, or with `PI_VISUAL_CHECK=0`, the
+result says **Visual check skipped** and why; the page is saved either way.
 
-## Page security
-
-The CSP lets scripts, styles and images load only from cdn.jsdelivr.net,
-cdnjs.cloudflare.com and unpkg.com (plus Google Fonts for styles), and blocks
-fetch to anywhere else. That stops background requests, but CSP can't stop a
-page navigating away (`location.href`, `window.open`, a link you tap), so a
-malicious page could still carry its content out in a URL. Those CDNs serve
-any npm package or GitHub repo, so the allowlist is not a trust boundary for
-the code itself.
-
-## Known limits
-
-- The server lives in a pi process. When that pi exits, the next `render_ui`
-  or `/visuals` call from another pi takes the port over, but links are dead
-  while no pi is running. A launchd agent would keep it up.
-- Old pages are never pruned or rewritten. Shell and skill changes affect newly
-  published pages only.
-- Browser checks are best-effort and may be skipped. A successful publish alone
-  does not guarantee Mermaid, JavaScript, controls or factual claims are correct.
-- Later: live reload over SSE; under pi-durable, `index.ts` becomes a browser
-  facet and pages become documents, while `core.ts`, `server.ts` and the skill
-  carry over.
+The check is heuristic. It does not operate controls, read text drawn into a
+canvas, or judge whether the content is right.

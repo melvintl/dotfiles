@@ -1,0 +1,34 @@
+<p class="pv-lead"><strong>Tick permissions, read the chmod number.</strong> Each digit is read 4 + write 2 + execute 1.</p>
+<div class="pv-columns">
+  <form id="perm" class="pv-controls" style="display:grid;grid-template-columns:8ch repeat(3,8ch);gap:8px 16px">
+    <span></span><strong>read</strong><strong>write</strong><strong>execute</strong>
+    <span>owner</span><label><input type="checkbox" id="ur" checked> r</label><label><input type="checkbox" id="uw" checked> w</label><label><input type="checkbox" id="ux" checked> x</label>
+    <span>group</span><label><input type="checkbox" id="gr" checked> r</label><label><input type="checkbox" id="gw"> w</label><label><input type="checkbox" id="gx" checked> x</label>
+    <span>other</span><label><input type="checkbox" id="or" checked> r</label><label><input type="checkbox" id="ow"> w</label><label><input type="checkbox" id="ox" checked> x</label>
+  </form>
+  <div>
+    <p>Command</p>
+    <pre><code id="out" aria-live="polite">chmod 755 file</code></pre>
+    <p>Symbolic: <code id="sym">rwxr-xr-x</code></p>
+  </div>
+</div>
+<script>
+const bits = ["r", "w", "x"];
+function update() {
+  let octal = "";
+  let symbolic = "";
+  for (const who of ["u", "g", "o"]) {
+    let digit = 0;
+    bits.forEach((bit, i) => {
+      const on = document.getElementById(who + bit).checked;
+      if (on) digit += 4 >> i;
+      symbolic += on ? bit : "-";
+    });
+    octal += digit;
+  }
+  document.getElementById("out").textContent = `chmod ${octal} file`;
+  document.getElementById("sym").textContent = symbolic;
+}
+document.getElementById("perm").addEventListener("change", update);
+update();
+</script>

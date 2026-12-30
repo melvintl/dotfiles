@@ -1,0 +1,22 @@
+<!-- title: Checker blind spots A | summary: Deliberately defective page: low-contrast text, clipped text, overlapping HTML labels, hidden overflow. -->
+<p class="pv-lead"><strong>Deliberate defects.</strong> Each of these is visible to a person at 1280px.</p>
+<figure class="pv-figure">
+  <div class="pv-scroll" tabindex="0" role="region" aria-label="defects, scroll horizontally">
+    <svg class="pv-diagram" viewBox="0 0 900 240" role="img" aria-label="Four boxes with defects">
+      <g data-pv-node><rect class="pv-node" x="20" y="40" width="200" height="70" rx="6"/><text class="pv-label" x="40" y="72" style="fill:var(--muted)">Muted label 2.5:1</text><text class="pv-note" x="40" y="96" style="fill:#3e4451">line-colour note 1.4:1</text></g>
+      <g data-pv-node><rect class="pv-node" x="260" y="40" width="200" height="70" rx="6"/><text class="pv-label" x="280" y="80" style="fill:var(--panel)">Invisible on panel</text></g>
+      <circle cx="560" cy="75" r="30" fill="var(--green)"/><circle cx="580" cy="75" r="30" fill="var(--red)"/><circle cx="600" cy="75" r="30" fill="var(--yellow)"/>
+      <text class="pv-note" x="530" y="140">three marks stacked</text>
+      <rect x="700" y="40" width="160" height="70" rx="6" fill="var(--yellow)"/><text x="715" y="82" style="font:16px var(--sans);fill:#fff">White on yellow</text>
+    </svg>
+  </div>
+  <figcaption>Low contrast, invisible text, stacked marks, white on yellow.</figcaption>
+</figure>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:24px">
+  <div style="border:1px solid var(--soft);border-radius:6px;padding:12px;height:44px;overflow:hidden">Clipped card: this sentence is far too long for a box that is only forty-four pixels tall, so most of it is cut off and the reader never sees the end of the claim.</div>
+  <div style="border:1px solid var(--soft);border-radius:6px;padding:12px;white-space:nowrap;overflow:hidden">Clipped line: this sentence does not wrap and is cut at the right edge of its box without an ellipsis or a scroll bar anywhere</div>
+  <div style="position:relative;height:60px;border:1px solid var(--soft);border-radius:6px"><span style="position:absolute;left:12px;top:18px">Overlapping HTML label one</span><span style="position:absolute;left:40px;top:24px">Overlapping HTML label two</span></div>
+</div>
+<div style="width:2400px;margin-top:24px;border:1px solid var(--soft);padding:12px;text-align:right">A 2400px-wide block: its right end, which holds the conclusion, is off-screen →→→ CONCLUSION</div>
+<p style="color:var(--muted)">A whole paragraph in --muted, which the skill calls decoration, not readable text.</p>
+<pre style="max-width:320px">const pixels = parseFloat(style.fontSize) * Math.hypot(matrix.a, matrix.b); // cut off in a narrow column</pre>

@@ -1,0 +1,75 @@
+<!-- title: Checkout latency, week 51 | summary: p95 fell from 840 ms to 310 ms after the cache rollout on Wednesday; error rate is flat and cache memory tripled. -->
+<p class="pv-lead"><strong>p95 checkout latency fell 63% after Wednesday's cache rollout.</strong> Errors stayed flat; the cost is three times the cache memory.</p>
+<figure class="pv-figure">
+  <div class="pv-kpis">
+    <section class="pv-kpi">
+      <p>Checkout latency · p95</p>
+      <span class="value">310 <small>ms, from 840 ms</small></span>
+      <div class="pv-bar-row"><span>Mon</span><meter min="0" max="840" value="840" aria-label="Monday p95: 840 milliseconds">840</meter><span class="num">840 ms</span></div>
+      <div class="pv-bar-row"><span>Sun</span><meter min="0" max="840" value="310" aria-label="Sunday p95: 310 milliseconds">310</meter><span class="num">310 ms</span></div>
+    </section>
+    <section class="pv-kpi">
+      <p>Error rate · 5xx</p>
+      <span class="value">0.21 <small>%, from 0.19 %</small></span>
+      <div class="pv-bar-row"><span>Mon</span><meter min="0" max="1" value="0.19" aria-label="Monday errors: 0.19 percent">0.19</meter><span class="num">0.19 %</span></div>
+      <div class="pv-bar-row"><span>Sun</span><meter min="0" max="1" value="0.21" aria-label="Sunday errors: 0.21 percent">0.21</meter><span class="num">0.21 %</span></div>
+    </section>
+    <section class="pv-kpi">
+      <p>Cache memory</p>
+      <span class="value">6.1 <small>GB, from 2.0 GB</small></span>
+      <div class="pv-bar-row"><span>Mon</span><meter min="0" max="6.1" value="2" aria-label="Monday memory: 2.0 gigabytes">2.0</meter><span class="num">2.0 GB</span></div>
+      <div class="pv-bar-row"><span>Sun</span><meter min="0" max="6.1" value="6.1" aria-label="Sunday memory: 6.1 gigabytes">6.1</meter><span class="num">6.1 GB</span></div>
+    </section>
+  </div>
+  <figcaption>Each pair shares a zero-based scale. The error scale tops out at 1 %, the alert threshold.</figcaption>
+</figure>
+<section class="pv-section">
+  <h2>The drop lines up with the rollout, not with traffic</h2>
+  <figure class="pv-figure">
+    <div class="chart-box"><canvas id="lat-chart" role="img" aria-label="Line chart of daily p50 and p95 checkout latency, Monday to Sunday. p95 falls from 840 to 330 milliseconds on Wednesday and stays near 310. p50 falls from 210 to 120."></canvas></div>
+    <figcaption>Daily p50 and p95, 15–21 December. Requests per day varied by less than 8 %, so load does not explain the change. Illustrative data.</figcaption>
+  </figure>
+</section>
+<section class="pv-section">
+  <h2>Where the time went, by endpoint</h2>
+  <div class="pv-scroll" tabindex="0" role="region" aria-label="Endpoint table, scroll horizontally">
+  <table class="pv-table">
+    <thead><tr><th>Endpoint</th><th class="num">Calls / day</th><th class="num">p95 before</th><th class="num">p95 after</th><th class="num">Change</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td><code>POST /checkout</code></td><td class="num">182,400</td><td class="num">840 ms</td><td class="num">310 ms</td><td class="num">−63 %</td><td><span class="pv-chip ok">improved</span></td></tr>
+      <tr><td><code>GET /cart</code></td><td class="num">1,204,000</td><td class="num">220 ms</td><td class="num">64 ms</td><td class="num">−71 %</td><td><span class="pv-chip ok">improved</span></td></tr>
+      <tr><td><code>GET /prices</code></td><td class="num">3,880,000</td><td class="num">95 ms</td><td class="num">22 ms</td><td class="num">−77 %</td><td><span class="pv-chip ok">improved</span></td></tr>
+      <tr><td><code>POST /coupon</code></td><td class="num">41,300</td><td class="num">180 ms</td><td class="num">205 ms</td><td class="num">+14 %</td><td><span class="pv-chip warn">slower: cache invalidation</span></td></tr>
+      <tr><td><code>POST /payment</code></td><td class="num">171,900</td><td class="num">1,420 ms</td><td class="num">1,410 ms</td><td class="num">−1 %</td><td><span class="pv-chip risk">unchanged, now the bottleneck</span></td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+<p class="pv-sources">All values are illustrative fixtures for a design review, not production measurements.</p>
+<style>
+  .chart-box { position: relative; height: 320px; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<script>
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const days = ["Mon 15", "Tue 16", "Wed 17", "Thu 18", "Fri 19", "Sat 20", "Sun 21"];
+new Chart(document.getElementById("lat-chart"), {
+  type: "line",
+  data: {
+    labels: days,
+    datasets: [
+      { label: "p95", data: [840, 825, 330, 318, 322, 305, 310], borderColor: css("--cyan"), backgroundColor: css("--cyan"), tension: 0.2 },
+      { label: "p50", data: [210, 214, 131, 124, 126, 119, 120], borderColor: css("--soft"), backgroundColor: css("--soft"), borderDash: [5, 4], tension: 0.2 }
+    ]
+  },
+  options: {
+    maintainAspectRatio: false,
+    animation: false,
+    plugins: { legend: { labels: { color: css("--fg") } } },
+    scales: {
+      x: { ticks: { color: css("--soft") }, grid: { color: css("--line") } },
+      y: { beginAtZero: true, title: { display: true, text: "milliseconds", color: css("--soft") }, ticks: { color: css("--soft") }, grid: { color: css("--line") } }
+    }
+  }
+});
+</script>

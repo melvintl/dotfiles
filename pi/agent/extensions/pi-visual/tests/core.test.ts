@@ -1,0 +1,190 @@
+/** Storage, identity, versions, edits, files, notes, index. No browser. */
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+	StaleBaseError, addNote, applyEdits, deleteVisual, describeNote, editVisual, ensureIndex, findVisuals, listPages, listVisuals, pinVisual, readNotes, readVisual,
+	refuseSecretPath, resolvePage, resolveRequest, saveVisual, slugify, updateNotes, validate, versionFile,
+} from "../core.ts";
+import { DARK_TOKENS, LIGHT_TOKENS, TEXT_TOKENS } from "../shell.ts";
+import { check, rejects, section, tempDir } from "./harness.ts";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+
+function luminance(hex: string): number {
+	const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((s) => (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4));
+	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+const contrast = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+
+export async function run(): Promise<void> {
+	section("core: names and validation");
+	const dir = tempDir("core");
+	const now = new Date(2026, 9, 17, 14, 32);
+	ensureIndex(join(dir, "fresh"));
+	check(resolveRequest(join(dir, "fresh"), "/") !== undefined, "ensureIndex: the index exists before the first page");
+	const a = saveVisual(dir, { title: "AG-UI vs MCP <test>", html: "<p>one</p>" }, now);
+	const b = saveVisual(dir, { title: "AG-UI vs MCP <test>", html: "<p>two</p>" }, now);
+	check(a.name === "2026-10-17-1432-ag-ui-vs-mcp-test.html", "file name is date-time-slug", a.name);
+	check(b.name === "2026-10-17-1432-ag-ui-vs-mcp-test-2.html", "same title in the same minute gets a suffix", b.name);
+	check(a.version === 1 && a.created && a.id === a.name.slice(0, -5), "a new page starts at version 1 with an id");
+	check(slugify("!!!") === "visual", "empty slug falls back to 'visual'");
+	check(slugify("Café déjà vu") === "cafe-deja-vu", "accents fold to ASCII in the slug", slugify("Café déjà vu"));
+
+	for (const bad of ["<!doctype html><p>x</p>", "<html><p>x</p></html>", "<body>x</body>", "  ", "<p>x</p></body></html>", "<script>let a = 1;", '<meta http-equiv="refresh" content="0;url=https://example.com">', '<base href="https://example.com/">']) {
+		await rejects(() => validate({ title: "t", html: bad }), /./, `rejects ${JSON.stringify(bad).slice(0, 60)}`);
+	}
+	await rejects(() => validate({ title: "t", html: "<p>fine</p>\n<p>fine</p>\n<body class='x'>" }), /line 3/, "a rejected tag is located by line");
+	await rejects(() => validate({ title: "x".repeat(5000), html: "<p>x</p>" }), /title/, "a 5000-character title is rejected");
+	await rejects(() => validate({ title: "t", html: `<p>${"x".repeat(1_000_001)}</p>` }), /files/, "a body over 1 MB is rejected and points at files");
+	await rejects(() => validate({ title: "t", html: "<p>x</p>", kind: "poster" as never }), /kind/, "an unknown kind is rejected");
+	for (const [label, good] of [
+		["<body> inside a script string", `<p>x</p><script>const s = "<body><html>"; const t = '</body>';</script>`],
+		["escaped tags in text", "<p>Write &lt;html&gt; and &lt;body&gt; yourself.</p>"],
+		["<header> and <thead>", "<header>h</header><table><thead><tr><th>a</th></tr></thead></table>"],
+		["tags inside a comment and a textarea", "<!-- <html> --><textarea><body></textarea>"],
+	] as const) {
+		let error = "";
+		try { validate({ title: "t", html: good }); } catch (e) { error = (e as Error).message; }
+		check(!error, `accepts ${label}`, error);
+	}
+	check(resolveRequest(dir, "/../../etc/passwd") === undefined, "blocks path traversal");
+	check(resolveRequest(dir, "/%2e%2e/%2e%2e/etc/hosts") === undefined, "blocks encoded traversal");
+	check(resolveRequest(dir, "/x.ts") === undefined, "serves .html only");
+	check(resolveRequest(dir, "/")?.endsWith("index.html"), "/ serves the index");
+
+	section("core: one page, many versions");
+	const page = saveVisual(dir, { title: "Cache plan", summary: "Why the cache helps.", html: "<p class=\"pv-lead\">First draft.</p>\n<p>Cost: 4 GB.</p>", origin: { cwd: "/work/shop", project: "shop", session: "s1" } }, new Date(2026, 9, 18, 9, 0));
+	const v2 = saveVisual(dir, { title: "Cache plan", html: "<p class=\"pv-lead\">Second draft.</p>\n<p>Cost: 4 GB.</p>", page: page.id, baseVersion: 1, origin: { session: "s1" } }, new Date(2026, 9, 18, 9, 5));
+	check(v2.version === 2 && v2.name === page.name && !v2.created, "republishing with page and base_version makes version 2 at the same file name");
+	check(readFileSync(v2.file, "utf8").includes("Second draft.") && readFileSync(v2.file, "utf8").includes('name="pv-version" content="2"'), "the live file is the new version and says so");
+	check(v2.meta.summary === undefined || v2.meta.summary === "Why the cache helps." , "summary carries over or is replaced, never garbage");
+	let stale: unknown;
+	try { saveVisual(dir, { title: "Cache plan", html: "<p>late</p>", page: page.id, baseVersion: 1 }); } catch (error) { stale = error; }
+	check(stale instanceof StaleBaseError && stale.current === 2 && /version 2/.test(stale.message), "a stale base_version is refused and names the live version", (stale as Error)?.message);
+	check(readFileSync(v2.file, "utf8").includes("Second draft."), "a refused publish changes nothing");
+	await rejects(() => saveVisual(dir, { title: "Cache plan", html: "<p>x</p>", page: page.id }), /base_version is required.*version 2/s, "republishing without base_version is refused and says which to pass");
+	await rejects(() => saveVisual(dir, { title: "x", html: "<p>x</p>", page: "no-such-page", baseVersion: 1 }), /no page matches/, "republishing to an unknown page is an error, not a new page");
+
+	const v3 = editVisual(dir, { page: page.id, baseVersion: 2, edits: [{ old_text: "Second draft.", new_text: "Third draft." }, { old_text: "4 GB", new_text: "3 GB" }] }, new Date(2026, 9, 18, 9, 10));
+	check(v3.version === 3 && readFileSync(v3.file, "utf8").includes("Third draft.") && readFileSync(v3.file, "utf8").includes("3 GB"), "edit_ui applies exact-string edits in order as version 3");
+	await rejects(() => editVisual(dir, { page: page.id, baseVersion: 3, edits: [{ old_text: "Third draft.", new_text: "Fourth." }, { old_text: "not there", new_text: "x" }] }), /edit 2.*not in the page source.*nothing was changed/s, "an edit that does not match names the edit and changes nothing");
+	check(readVisual(dir, page.id).version === 3 && readVisual(dir, page.id).body.includes("Third draft."), "a failed edit batch publishes nothing");
+	await rejects(() => applyEdits("a b a", [{ old_text: "a", new_text: "c" }]), /occurs 2 times.*lines 1, 1/s, "an ambiguous old_text is refused with where it occurs");
+	await rejects(() => editVisual(dir, { page: page.id, baseVersion: 2, edits: [{ old_text: "Third", new_text: "x" }] }), /version 3/, "edit_ui with a stale base is refused");
+	await rejects(() => editVisual(dir, { page: page.id, baseVersion: 3 }), /nothing to change/, "an edit with nothing in it is refused");
+	const renamed = editVisual(dir, { page: page.id, baseVersion: 3, title: "Cache plan, costed" });
+	check(renamed.version === 4 && renamed.name === page.name && readFileSync(renamed.file, "utf8").includes("<title>Cache plan, costed</title>"), "renaming keeps the URL and updates <title>");
+
+	const read = readVisual(dir, page.id);
+	check(read.body === "<p class=\"pv-lead\">Third draft.</p>\n<p>Cost: 3 GB.</p>" && read.meta.version === 4, "read_ui returns the body source exactly as it was sent", read.body);
+	check(readVisual(dir, page.id, 1).body.includes("First draft."), "an older version's source can be read");
+	await rejects(() => readVisual(dir, page.id, 9), /no version 9.*1, 2, 3, 4/s, "reading a version that does not exist lists the ones that do");
+	const old = versionFile(dir, page.id, 2);
+	check(old && readFileSync(old, "utf8").includes("Second draft."), "the rendered file of a superseded version is kept");
+	check(read.meta.versions.length === 4 && read.meta.project === "shop" && read.meta.session === "s1" && read.meta.cwd === "/work/shop", "meta records versions and where the page came from");
+
+	section("core: finding, index, delete");
+	const indexHtml = readFileSync(join(dir, "index.html"), "utf8");
+	check((indexHtml.match(/<li /g) ?? []).length === 3, "the index has one row per page, not one per version", (indexHtml.match(/<li /g) ?? []).length);
+	check(indexHtml.includes("version 4") && indexHtml.includes("Cache plan, costed") && indexHtml.includes('id="q"') && indexHtml.includes("Content-Security-Policy"), "the index row shows the title and version; the index has a filter and a CSP");
+	check(indexHtml.indexOf("Cache plan, costed") < indexHtml.indexOf("AG-UI vs MCP"), "most recently updated first");
+	check(JSON.parse(readFileSync(join(dir, "index.json"), "utf8")).pages.length === 3, "index.json lists the same pages for tools");
+	check(findVisuals(dir, { query: "cache costed" }).length === 1 && findVisuals(dir, { query: "mcp" }).length === 2 && findVisuals(dir, { project: "shop" }).length === 1 && findVisuals(dir, { session: "s1" }).length === 1, "find by words, project and session");
+	check(resolvePage(dir, `http://localhost:4178/${page.id}`) === page.id && resolvePage(dir, page.name) === page.id && resolvePage(dir, "cache plan") === page.id, "a page is found by URL, file name or part of its title");
+	await rejects(() => resolvePage(dir, "mcp"), /matches 2 pages; use an id/, "an ambiguous reference lists the candidates");
+	check(listPages(dir)[0] === page.name, "listPages is newest first");
+	check(pinVisual(dir, a.id, true).pinned === true && listVisuals(dir)[0].id === a.id && readFileSync(join(dir, "index.html"), "utf8").includes("<h2>Pinned</h2>"), "a pinned page leads the list and the index");
+	const gone = deleteVisual(dir, b.id);
+	check(!existsSync(b.file) && listVisuals(dir).length === 2 && existsSync(join(gone.trash, b.name)) && !readFileSync(join(dir, "index.html"), "utf8").includes(b.name), "delete moves the page to the trash and out of the index");
+	await rejects(() => readVisual(dir, b.id), /no page matches/, "a deleted page can no longer be read");
+
+	section("core: bad entries do not break the directory");
+	mkdirSync(join(dir, "2026-01-01-0000-a-directory.html"));
+	writeFileSync(join(dir, "_pv", page.id, "meta.json.tmp"), "{");
+	mkdirSync(join(dir, "_pv", "2026-01-01-0000-broken"), { recursive: true });
+	writeFileSync(join(dir, "2026-01-01-0000-broken.html"), "<!doctype html><title>Broken &amp; kept</title><p>x</p>");
+	writeFileSync(join(dir, "_pv", "2026-01-01-0000-broken", "meta.json"), "{ not json");
+	writeFileSync(join(dir, "2026-01-02-0000-legacy.html"), `<!doctype html><html><head><title>Old page</title></head><body><header class="pv"><h1>Old page</h1></header>\n<p>legacy body</p>\n</body></html>`);
+	writeFileSync(join(dir, "outside.txt"), "secret");
+	symlinkSync(join(dir, "outside.txt"), join(dir, "2026-01-03-0000-link.html"));
+	symlinkSync(homedir(), join(dir, "2026-01-04-0000-home.html"));
+	let listed: ReturnType<typeof listVisuals> = [];
+	let listError = "";
+	try { listed = listVisuals(dir); } catch (error) { listError = (error as Error).message; }
+	check(!listError && listed.some((item) => item.id === page.id) && listed.some((item) => item.title === "Old page"), "listing survives a directory, a broken meta file and symlinks", listError);
+	check(resolveRequest(dir, "/2026-01-01-0000-a-directory.html") === undefined, "a directory named like a page is not served");
+	check(resolveRequest(dir, "/2026-01-04-0000-home.html") === undefined && resolveRequest(dir, "/2026-01-03-0000-link.html") === undefined, "symlinks named like pages are not served, in or out of the directory");
+	const legacy = editVisual(dir, { page: "2026-01-02-0000-legacy", baseVersion: 1, edits: [{ old_text: "legacy body", new_text: "adopted body" }] });
+	check(legacy.version === 2 && readVisual(dir, legacy.id, 1).body.includes("legacy body") && readFileSync(legacy.file, "utf8").includes("adopted body"), "a page saved before versions existed can be read and edited");
+
+	section("core: files from disk");
+	const data = join(dir, "src");
+	mkdirSync(data);
+	writeFileSync(join(data, "latency.csv"), "day,p95\nMon,101\nTue,\"9,8\"\n");
+	writeFileSync(join(data, "dot.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64"));
+	const withFiles = saveVisual(dir, { title: "Latency data", html: `<figure class="pv-figure" id="c"></figure><img alt="dot" src="pv-file:dot.png"><script>pv.csv("latency.csv")</script>`, files: [{ path: "latency.csv" }, { path: join(data, "dot.png") }], origin: { cwd: data } });
+	const fileHtml = readFileSync(withFiles.file, "utf8");
+	check(fileHtml.includes('data-pv-file="latency.csv"') && fileHtml.includes("Mon,101") && fileHtml.includes('src="data:image/png;base64,iVBOR'), "attached data and images are inside the page; the model typed neither");
+	check(withFiles.meta.files.map((file) => file.as).join() === "dot.png,latency.csv", "meta lists the attached files");
+	const kept = editVisual(dir, { page: withFiles.id, baseVersion: 1, edits: [{ old_text: 'alt="dot"', new_text: 'alt="a dot"' }] });
+	check(readFileSync(kept.file, "utf8").includes("Mon,101") && readVisual(dir, kept.id).body.includes("pv-file:dot.png"), "files stay attached across versions and the source keeps the short reference");
+	writeFileSync(join(data, "big.csv"), `id,value\n${Array.from({ length: 480_000 }, (_, i) => `${i},${(i * 7919) % 1000}`).join("\n")}\n`);
+	const big = saveVisual(dir, { title: "Big data", html: `<img alt="a" src="pv-file:dot.png"><img alt="b" src="pv-file:shot2.png"><script>document.title = String(pv.csv("big.csv").length)</script>`, files: [{ path: "big.csv" }, { path: "dot.png" }, { path: "dot.png", as: "shot2.png" }], origin: { cwd: data } });
+	check(big.meta.files.find((file) => file.as === "big.csv")!.bytes > 4_500_000 && readFileSync(big.file).length > 4_500_000 && readVisual(dir, big.id).body.length < 5000, "a page built from a 5 MB CSV and two images publishes from under 5 KB of model-written HTML");
+	await rejects(() => saveVisual(dir, { title: "x", html: '<img src="pv-file:missing.png">' }), /pv-file:missing\.png.*no such file is attached/s, "a reference to a file that was not attached is an error");
+	await rejects(() => saveVisual(dir, { title: "x", html: "<p>x</p>", files: [{ path: join(data, "nope.csv") }] }), /cannot read/, "a missing file is an error and no page is left behind");
+	check(!listVisuals(dir).some((item) => item.title === "x"), "a failed publish leaves no page");
+	for (const secret of [join(homedir(), ".ssh", "id_ed25519"), join(homedir(), ".zshrc.local"), "/work/.env", "/work/server.pem", join(homedir(), ".pi", "agent", "auth.json"), join(homedir(), ".config", "gh", "hosts.yml")]) {
+		await rejects(() => refuseSecretPath(secret), /credential or private/, `refuses to attach ${secret.replace(homedir(), "~")}`);
+	}
+	let fine = "";
+	try { refuseSecretPath("/work/.env.example"); refuseSecretPath(join(data, "latency.csv")); } catch (error) { fine = (error as Error).message; }
+	check(!fine, "ordinary files and .env.example are allowed", fine);
+
+	section("core: notes");
+	const note = addNote(dir, page.id, { text: "  make the cost a chart  ", selector: "main > p:nth-of-type(2)", tag: "p", quote: "Cost: 3 GB.", heading: "Costs" });
+	check(note.id === "n1" && note.status === "open" && note.version === 4 && note.text === "make the cost a chart", "a note is stored against the version it was left on");
+	check(readFileSync(join(dir, "_pv", "notes.log"), "utf8").trim().split("\n").some((line) => JSON.parse(line).page === page.id), "every note is appended to notes.log for sessions to pick up");
+	check(/\[n1\] on "Cache plan, costed" \(page .*, v4\), under "Costs", <p>, selector main > p:nth-of-type\(2\), on the text "Cost: 3 GB\.": make the cost a chart/.test(describeNote(readVisual(dir, page.id).meta, note)), "a note reads as what was pointed at, then what was said", describeNote(readVisual(dir, page.id).meta, note));
+	check(listVisuals(dir).find((item) => item.id === page.id)?.notes?.open === 1 && readFileSync(join(dir, "index.html"), "utf8").includes("1 open note"), "open notes show in list and index");
+	const after = updateNotes(dir, page.id, [{ id: "n1", reply: "Done in v5." }]);
+	check(after[0].status === "resolved" && after[0].reply === "Done in v5." && readNotes(dir, page.id)[0].resolvedAt, "resolving a note stores the reply for the reader");
+	await rejects(() => updateNotes(dir, page.id, [{ id: "n9" }]), /no note n9; it has n1/, "resolving an unknown note names the ones that exist");
+	await rejects(() => addNote(dir, page.id, { text: "   " }), /empty/, "an empty note is refused");
+
+	section("core: concurrent publishers");
+	const race = tempDir("race");
+	const stamp = String(new Date(2026, 9, 19, 10, 0).getTime());
+	const ids = await Promise.all(Array.from({ length: 12 }, () => new Promise<string>((resolvePromise) => {
+		const child = spawn(process.execPath, [join(HERE, "save-one.ts"), race, "Same title", stamp], { stdio: ["ignore", "pipe", "pipe"] });
+		let out = "";
+		child.stdout.on("data", (chunk) => { out += chunk; });
+		child.stderr.on("data", (chunk) => { out += chunk; });
+		child.on("close", () => resolvePromise(out.trim()));
+	})));
+	check(new Set(ids).size === 12 && ids.every((id) => /^2026-10-19-1000-same-title(-\d+)?$/.test(id)), "12 processes publishing the same title in the same minute get 12 ids", ids);
+	const raceIndex = readFileSync(join(race, "index.html"), "utf8");
+	check((raceIndex.match(/<li /g) ?? []).length === 12 && JSON.parse(readFileSync(join(race, "index.json"), "utf8")).pages.length === 12, "and the index lists all 12", (raceIndex.match(/<li /g) ?? []).length);
+	check(readdirSync(race).filter((name) => name.includes(".tmp") || name.endsWith(".lock")).length === 0, "no temp or lock files are left in the directory");
+
+	section("core: tokens");
+	for (const [name, palette] of [["dark", DARK_TOKENS], ["light", LIGHT_TOKENS]] as const) {
+		const tokens = palette as Record<string, string>;
+		const weak = TEXT_TOKENS.flatMap((token) => [["bg", tokens.bg], ["panel", tokens.panel]].map(([on, colour]) => [token, on, contrast(tokens[token], colour)] as const)).filter(([, , ratio]) => ratio < 4.5);
+		check(weak.length === 0, `${name} palette: every text token is at least 4.5:1 on --bg and --panel`, weak.map(([token, on, ratio]) => `${token} on ${on} ${ratio.toFixed(2)}`).join(", "));
+	}
+	const original = process.env.PI_VISUAL_THEME;
+	process.env.PI_VISUAL_THEME = "light";
+	const light = saveVisual(dir, { title: "Pinned light", html: "<p>x</p>" });
+	process.env.PI_VISUAL_THEME = "dark";
+	const dark = saveVisual(dir, { title: "Pinned dark", html: "<p>x</p>" });
+	if (original === undefined) delete process.env.PI_VISUAL_THEME; else process.env.PI_VISUAL_THEME = original;
+	check(/<html[^>]*data-pv-theme="light"/.test(readFileSync(light.file, "utf8")) && /<html[^>]*data-pv-theme="dark"/.test(readFileSync(dark.file, "utf8")), "PI_VISUAL_THEME pins the palette at publish");
+	const shell = readFileSync(a.file, "utf8");
+	check(shell.includes("prefers-color-scheme: light") && shell.includes("@media print") && /<header class="pv"><h1>/.test(shell) && shell.includes("<main>"), "every page carries the light and print palettes, the title as h1, and <main>");
+	const mock = saveVisual(dir, { title: "A mock", html: "<p>x</p>", kind: "mock" });
+	check(!readFileSync(mock.file, "utf8").includes('<header class="pv">') && readFileSync(mock.file, "utf8").includes('data-pv-kind="mock"'), "a mock gets no page header");
+}

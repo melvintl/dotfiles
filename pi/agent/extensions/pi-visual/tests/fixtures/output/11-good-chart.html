@@ -1,0 +1,20 @@
+<!-- title: Good hand-drawn chart | summary: A carefully drawn SVG line chart with direct labels, a threshold and an annotation: should raise no issue. -->
+<p class="pv-lead"><strong>Queue depth crossed the alert line once, during the Tuesday deploy.</strong> Direct labels replace a legend.</p>
+<figure class="pv-figure">
+  <div class="pv-scroll" tabindex="0" role="region" aria-label="Queue depth chart, scroll horizontally">
+    <svg class="pv-diagram" style="--pv-min-width:860px" viewBox="0 0 960 360" role="img" aria-label="Queue depth for two workers over five days. Worker A peaks at 420 on Tuesday, above the 300 alert line; worker B stays under 150.">
+      <path d="M80 300H880M80 230H880M80 160H880M80 90H880" fill="none" stroke="var(--line)"/>
+      <g class="pv-note" text-anchor="end"><text x="68" y="305">0</text><text x="68" y="235">150</text><text x="68" y="165">300</text><text x="68" y="95">450</text></g>
+      <g class="pv-note" text-anchor="middle"><text x="80" y="330">Mon</text><text x="280" y="330">Tue</text><text x="480" y="330">Wed</text><text x="680" y="330">Thu</text><text x="880" y="330">Fri</text></g>
+      <path d="M80 160H880" fill="none" stroke="var(--yellow)" stroke-width="1.5" stroke-dasharray="6 4"/>
+      <text class="pv-edge-label" x="700" y="152" style="fill:var(--yellow)">alert at 300</text>
+      <path d="M80 253L280 104L480 244L680 249L880 258" fill="none" stroke="var(--pv-accent)" stroke-width="2.5"/>
+      <path d="M80 272L280 235L480 263L680 267L880 270" fill="none" stroke="var(--soft)" stroke-width="2"/>
+      <circle cx="280" cy="104" r="5" fill="var(--pv-accent)"/>
+      <text class="pv-label" x="294" y="100">420 during deploy</text>
+      <text class="pv-note" x="888" y="250" style="fill:var(--pv-accent)">A</text>
+      <text class="pv-note" x="888" y="282">B</text>
+    </svg>
+  </div>
+  <figcaption>Jobs waiting per worker, daily maximum. Illustrative data.</figcaption>
+</figure>

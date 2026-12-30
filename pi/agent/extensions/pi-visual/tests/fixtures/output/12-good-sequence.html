@@ -1,0 +1,28 @@
+<!-- title: Good sequence diagram | summary: A conventional sequence diagram with visible lifelines and labels above each message: should raise no issue. -->
+<p class="pv-lead"><strong>The token is checked before the cache is consulted.</strong> An ordinary sequence diagram with readable lifelines.</p>
+<figure class="pv-figure">
+  <div class="pv-scroll" tabindex="0" role="region" aria-label="Sequence, scroll horizontally">
+    <svg class="pv-diagram" style="--pv-min-width:860px" viewBox="0 0 960 340" role="img" aria-label="Browser calls gateway, gateway verifies the token with auth, then reads the cache and answers.">
+      <defs><marker id="seq-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1L9 5L0 9" fill="none" stroke="var(--soft)" stroke-width="1.5"/></marker></defs>
+      <path class="pv-edge" d="M110 80V320M370 80V320M630 80V320M870 80V320" style="stroke-dasharray:3 5"/>
+      <rect x="362" y="120" width="16" height="170" fill="var(--panel)" stroke="var(--soft)"/>
+      <g marker-end="url(#seq-arrow)">
+        <path class="pv-edge" d="M110 130H362"/>
+        <path class="pv-edge is-key" d="M378 170H630"/>
+        <path class="pv-edge is-async" d="M630 205H378"/>
+        <path class="pv-edge" d="M378 245H870"/>
+        <path class="pv-edge is-async" d="M362 285H110"/>
+      </g>
+      <text class="pv-edge-label" x="236" y="122" text-anchor="middle">GET /item/7</text>
+      <text class="pv-edge-label" x="504" y="162" text-anchor="middle">verify token</text>
+      <text class="pv-edge-label" x="504" y="197" text-anchor="middle">ok, user 42</text>
+      <text class="pv-edge-label" x="504" y="237" text-anchor="middle">read item:7</text>
+      <text class="pv-edge-label" x="236" y="277" text-anchor="middle">200 + body</text>
+      <g data-pv-node><rect class="pv-node" x="40" y="30" width="140" height="50" rx="6"/><text class="pv-label" x="110" y="61" text-anchor="middle">Browser</text></g>
+      <g data-pv-node><rect class="pv-node is-key" x="300" y="30" width="140" height="50" rx="6"/><text class="pv-label" x="370" y="61" text-anchor="middle">Gateway</text></g>
+      <g data-pv-node><rect class="pv-node" x="560" y="30" width="140" height="50" rx="6"/><text class="pv-label" x="630" y="61" text-anchor="middle">Auth</text></g>
+      <g data-pv-node><rect class="pv-node" x="800" y="30" width="140" height="50" rx="6"/><text class="pv-label" x="870" y="61" text-anchor="middle">Cache</text></g>
+    </svg>
+  </div>
+  <figcaption>Dashed arrows are replies. The gateway's activation bar spans the whole request. Illustrative.</figcaption>
+</figure>
