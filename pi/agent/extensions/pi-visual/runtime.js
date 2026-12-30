@@ -6,8 +6,8 @@
  *
  * It also adds the contents list, marks scroll regions that really scroll, drives
  * deck slides, restores what the check baked (see check.ts) and, when the page is
- * shown inside the pi-visual viewer, answers the viewer's messages (scroll restore,
- * note targets, print). Opened from disk, none of the viewer parts run.
+ * shown inside the pi-visual viewer, answers the viewer's messages (the reader's place,
+ * note targets, print, deck keys) and tells it how tall the page prints. Opened from disk, none of the viewer parts run.
  */
 (() => {
 	const meta = (name) => document.querySelector(`meta[name="${name}"]`)?.content ?? "";
@@ -70,19 +70,22 @@
 	}
 
 	// ---- store -------------------------------------------------------------
-	// Served pages are sandboxed and have no localStorage. State lives in window.name (it survives a
-	// reload of the same tab) and the viewer keeps a copy per page, which it hands back through the frame name.
+	// Served pages are sandboxed and have no localStorage. Inside the viewer, the viewer keeps each page's
+	// data (in its own storage) and hands it in through the frame's address, after "#pv-store=", so it is
+	// here before any page script runs. Opened from disk, the page uses the file's own localStorage.
 	let stored = {};
 	const local = () => { if (window.__pvCheck) return null; try { return window.localStorage; } catch { return null; } };
-	try {
-		const carried = JSON.parse(window.name || "{}");
-		if (carried && carried.pvStore === id && carried.data && typeof carried.data === "object") stored = carried.data;
-	} catch {}
-	if (!framed) {
+	const HANDOVER = "#pv-store=";
+	if (location.hash.startsWith(HANDOVER)) {
+		try {
+			const carried = JSON.parse(decodeURIComponent(location.hash.slice(HANDOVER.length)));
+			if (carried && typeof carried === "object" && !Array.isArray(carried)) stored = carried;
+		} catch {}
+		try { history.replaceState(null, "", location.pathname + location.search); } catch {}
+	} else if (!framed) {
 		try { stored = JSON.parse(local()?.getItem(`pv:${id}`) ?? "null") ?? stored; } catch {}
 	}
 	const persist = () => {
-		try { window.name = JSON.stringify({ pvStore: id, data: stored }); } catch {}
 		if (framed) parent.postMessage({ type: "pv-store", page: id, data: stored }, "*");
 		else try { local()?.setItem(`pv:${id}`, JSON.stringify(stored)); } catch {}
 	};
@@ -165,6 +168,7 @@
 	}
 
 	// ---- deck --------------------------------------------------------------
+	let deckKey = () => false;
 	function deck() {
 		const main = document.querySelector("main");
 		const slides = [...document.querySelectorAll(".pv-slide")];
@@ -178,41 +182,61 @@
 		const go = (i) => main.scrollTo({ top: slides[Math.max(0, Math.min(slides.length - 1, i))].offsetTop, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 		main.tabIndex = 0;
 		main.addEventListener("scroll", show, { passive: true });
+		/** One key press; true when it moved the deck. Also called for keys the viewer forwards. */
+		deckKey = (key) => {
+			if (["ArrowRight", "ArrowDown", "PageDown", " "].includes(key)) go(current() + 1);
+			else if (["ArrowLeft", "ArrowUp", "PageUp"].includes(key)) go(current() - 1);
+			else if (key === "Home") go(0);
+			else if (key === "End") go(slides.length - 1);
+			else return false;
+			return true;
+		};
 		document.addEventListener("keydown", (event) => {
 			if (event.target instanceof HTMLElement && event.target.closest("input, select, textarea, button, [contenteditable]")) return;
-			if (["ArrowRight", "ArrowDown", "PageDown", " "].includes(event.key)) { event.preventDefault(); go(current() + 1); }
-			else if (["ArrowLeft", "ArrowUp", "PageUp"].includes(event.key)) { event.preventDefault(); go(current() - 1); }
-			else if (event.key === "Home") go(0);
-			else if (event.key === "End") go(slides.length - 1);
+			if (event.metaKey || event.ctrlKey || event.altKey) return;
+			if (deckKey(event.key)) event.preventDefault();
 		});
 		show();
 	}
 
-	// ---- Mermaid fallback --------------------------------------------------
-	// Mermaid loads as a module from the CDN. When it cannot (offline, or the CDN changed), show what the
-	// check rendered at publish time. Its colours were resolved for the dark page, so it keeps a dark plate.
+	// ---- Mermaid: the saved drawing first ----------------------------------
+	// Mermaid loads as a module from the CDN, which can be slow or unreachable. The check saved what it
+	// rendered at publish time, so that drawing is shown at once, and the source block is kept out of
+	// sight (still laid out, so Mermaid can render into it). When Mermaid does render, its fresh drawing
+	// takes over. The saved one was coloured for the dark page, so it keeps a dark plate.
 	function mermaidFallback() {
-		const blocks = [...document.querySelectorAll(".mermaid")].map((el) => {
+		const drawings = bakedData().mermaid ?? {};
+		for (const el of document.querySelectorAll(".mermaid")) {
 			const key = hash((el.textContent ?? "").trim());
 			// Mermaid replaces the element's content but keeps its attributes, so the check can file the drawing under its source.
 			el.dataset.pvSource = key;
-			return { el, key };
-		});
-		if (!blocks.length) return;
-		const restore = () => {
-			const drawings = bakedData().mermaid ?? {};
-			for (const { el, key } of blocks) {
-				if (el.querySelector("svg") || !drawings[key]) continue;
-				el.innerHTML = drawings[key];
-				el.dataset.pvBaked = "true";
-				el.classList.add("pv-keep-dark");
-				el.style.cssText += ";background:#282c34;border-radius:6px;padding:12px;overflow:auto";
-			}
-			regions();
-		};
-		const later = () => setTimeout(restore, window.__pvCheck ? 400 : 2500);
-		if (document.readyState === "complete") later();
-		else addEventListener("load", later, { once: true });
+			if (!drawings[key] || el.querySelector("svg")) continue;
+			const saved = document.createElement("div");
+			saved.className = "pv-mermaid-saved pv-keep-dark";
+			saved.innerHTML = drawings[key];
+			saved.style.cssText = "background:#282c34;border-radius:6px;padding:12px;overflow:auto";
+			const holder = el.parentElement;
+			const wasStatic = holder && getComputedStyle(holder).position === "static";
+			if (wasStatic) holder.style.position = "relative";
+			const before = el.style.cssText;
+			el.style.cssText += ";position:absolute;left:0;top:0;width:100%;visibility:hidden;pointer-events:none";
+			el.dataset.pvBaked = "true";
+			el.setAttribute("aria-hidden", "true");
+			el.after(saved);
+			const watch = new MutationObserver(() => {
+				const svg = el.querySelector("svg");
+				if (!svg || svg.getAttribute("aria-roledescription") === "error") return;
+				watch.disconnect();
+				saved.remove();
+				el.style.cssText = before;
+				el.removeAttribute("aria-hidden");
+				delete el.dataset.pvBaked;
+				if (wasStatic) holder.style.position = "";
+				regions();
+			});
+			watch.observe(el, { childList: true, subtree: true });
+		}
+		regions();
 	}
 
 	// ---- viewer bridge -----------------------------------------------------
@@ -220,7 +244,35 @@
 		if (!framed) return;
 		const scroller = () => (kind === "deck" ? document.querySelector("main") : document.scrollingElement);
 		const post = (message) => parent.postMessage({ ...message, page: id, version }, "*");
-		const height = () => post({ type: "pv-height", height: document.documentElement.scrollHeight });
+		// How tall the page will be on paper, at two paper widths, so the viewer can give its frame that
+		// height when the reader prints the viewer itself (see viewer.ts). Measured by applying the print
+		// rules for an instant; nothing is painted in between.
+		const PRINT_WIDTHS = kind === "deck" ? [940, 980] : [718, 739];
+		let lastPrint = "";
+		const printHeights = () => {
+			const root = document.documentElement;
+			const before = root.style.cssText;
+			const place = scroller()?.scrollTop ?? 0;
+			root.dataset.pvPrint = "";
+			const heights = PRINT_WIDTHS.map((width) => {
+				root.style.cssText = `${before};width:${width}px !important;min-width:0 !important;max-width:none !important`;
+				return Math.ceil(document.body.getBoundingClientRect().height);
+			});
+			delete root.dataset.pvPrint;
+			root.style.cssText = before;
+			scroller()?.scrollTo(0, place);
+			return heights;
+		};
+		const height = () => {
+			let heights = [0, 0];
+			try { heights = printHeights(); } catch {}
+			const key = heights.join(",");
+			if (key === lastPrint) return;
+			lastPrint = key;
+			post({ type: "pv-height", height: document.documentElement.scrollHeight, print: { widths: PRINT_WIDTHS, heights } });
+		};
+		let heightTimer;
+		const heightSoon = () => { clearTimeout(heightTimer); heightTimer = setTimeout(height, 250); };
 		let noting = false;
 		let hover;
 		const style = document.createElement("style");
@@ -309,7 +361,8 @@
 		addEventListener("message", (event) => {
 			if (event.source !== parent || !event.data || typeof event.data !== "object") return;
 			const message = event.data;
-			if (message.type === "pv-restore") scroller()?.scrollTo(0, Number(message.y) || 0);
+			if (message.type === "pv-restore") restorePlace(message);
+			else if (message.type === "pv-key") deckKey(String(message.key));
 			else if (message.type === "pv-note-mode") {
 				noting = Boolean(message.on);
 				document.documentElement.classList.toggle("pv-noting", noting);
@@ -319,18 +372,60 @@
 				drawPins();
 			} else if (message.type === "pv-print") window.print();
 		});
+		// Where the reader is: the first block on screen (by its kind and opening words) and how far it is
+		// from the top. After a reload the page returns to that block, not to a pixel offset, because a new
+		// version, a chart or a diagram drawn late can change every height above it.
+		const BLOCKS = "main h1, main h2, main h3, main h4, main p, main li, main figure, main table, main pre, main blockquote, main .pv-kpi, main .pv-slide";
+		const sign = (el) => `${el.tagName}:${(el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 60)}`;
+		const place = () => {
+			const y = scroller()?.scrollTop ?? 0;
+			const blocks = [...document.querySelectorAll(BLOCKS)];
+			const index = blocks.findIndex((el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom > 4; });
+			if (index < 0 || y < 4) return { y };
+			return { y, anchor: { sign: sign(blocks[index]), index, offset: Math.round(blocks[index].getBoundingClientRect().top) } };
+		};
+		let wanted;
+		let userMoved = false;
+		const applyPlace = () => {
+			if (!wanted || userMoved) return;
+			const view = scroller();
+			if (!view) return;
+			const blocks = [...document.querySelectorAll(BLOCKS)];
+			const anchor = wanted.anchor;
+			let el;
+			if (anchor) {
+				const same = blocks.map((block, i) => [block, i]).filter(([block]) => sign(block) === anchor.sign);
+				// The same words may occur twice: take the one nearest to where it was.
+				el = same.sort((a, b) => Math.abs(a[1] - anchor.index) - Math.abs(b[1] - anchor.index))[0]?.[0] ?? blocks[anchor.index];
+			}
+			if (el) view.scrollTo(0, view.scrollTop + el.getBoundingClientRect().top - anchor.offset);
+			else view.scrollTo(0, Number(wanted.y) || 0);
+		};
+		const restorePlace = (message) => {
+			wanted = { y: message.y, anchor: message.anchor };
+			userMoved = false;
+			applyPlace();
+			// Late drawing moves things: hold the place for a few seconds unless the reader scrolls.
+			setTimeout(() => { wanted = undefined; }, 4000);
+		};
+		for (const type of ["wheel", "touchmove", "keydown", "mousedown"]) addEventListener(type, () => { userMoved = true; }, { passive: true, capture: true });
+
 		let ticking = false;
 		const report = () => {
 			if (ticking) return;
 			ticking = true;
-			requestAnimationFrame(() => { ticking = false; post({ type: "pv-scroll", y: scroller()?.scrollTop ?? 0 }); });
+			requestAnimationFrame(() => { ticking = false; if (!wanted || userMoved) post({ type: "pv-scroll", ...place() }); });
 		};
 		addEventListener("scroll", report, { passive: true, capture: true });
-		addEventListener("resize", () => { height(); drawPins(); });
-		const ready = () => { post({ type: "pv-ready", title: document.title, height: document.documentElement.scrollHeight }); };
+		addEventListener("resize", () => { heightSoon(); drawPins(); });
+		// Cmd/Ctrl+P with the page focused: print the page itself, not the viewer around it.
+		addEventListener("keydown", (event) => {
+			if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "p") { event.preventDefault(); window.print(); }
+		});
+		const ready = () => { height(); post({ type: "pv-ready", title: document.title, kind, height: document.documentElement.scrollHeight }); };
 		if (document.readyState === "complete") ready();
 		else addEventListener("load", ready, { once: true });
-		if (window.ResizeObserver) new ResizeObserver(() => { height(); drawPins(); }).observe(document.documentElement);
+		if (window.ResizeObserver) new ResizeObserver(() => { applyPlace(); heightSoon(); drawPins(); }).observe(document.body);
 	}
 
 	/** Called by the shell once the body has been parsed, before module scripts run. */

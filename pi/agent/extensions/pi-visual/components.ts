@@ -1,3 +1,31 @@
+/**
+ * Rules for paper. Emitted twice: under @media print, and under html[data-pv-print], which the
+ * runtime sets for an instant to measure how tall the page will print (the viewer needs that
+ * height to print the framed page in full; see runtime.js and viewer.ts).
+ */
+export function printCss(rules: string): string {
+	const scoped = rules.replace(/([^{}]+)\{([^{}]*)\}/g, (_all, selectors: string, body: string) => {
+		const parts: string[] = [];
+		let depth = 0;
+		let start = 0;
+		for (let i = 0; i <= selectors.length; i++) {
+			const c = selectors[i];
+			if (c === "(") depth++;
+			else if (c === ")") depth--;
+			else if ((c === "," && depth === 0) || i === selectors.length) { parts.push(selectors.slice(start, i).trim()); start = i + 1; }
+		}
+		const out = parts.filter(Boolean).map((selector) => {
+			if (selector.startsWith("/*")) selector = selector.replace(/^\/\*[\s\S]*?\*\/\s*/, "");
+			if (selector.startsWith(":root")) return `html[data-pv-print]${selector.slice(5)}`;
+			if (selector.startsWith("html")) return `html[data-pv-print]${selector.slice(4)}`;
+			if (selector.startsWith("[data-pv-")) return `html[data-pv-print]${selector}`;
+			return `html[data-pv-print] ${selector}`;
+		});
+		return `${out.join(", ")} {${body}}`;
+	});
+	return `@media print {${rules}}\n${scoped}\n`;
+}
+
 /** Shared visual primitives. Opt-in classes only; they read the shell tokens, so they follow the light and print palettes. */
 export const COMPONENT_CSS = `
 :root {
@@ -106,10 +134,11 @@ pre.mermaid { background: transparent; padding: 0; margin: 0; border-radius: 0; 
 @media (prefers-reduced-motion: reduce) {
 	.pv-figure *, .pv-controls * { animation: none !important; transition: none !important; }
 }
-@media print {
+${printCss(`
 	.pv-controls, .pv-graph-hint { display: none; }
 	.pv-scroll { overflow: visible; -webkit-mask-image: none !important; mask-image: none !important; }
 	.pv-diagram { min-width: 0; }
 	.pv-graph { max-width: 100% !important; width: auto !important; }
-}
-`;
+	.pv-figure > svg, .pv-scroll > svg, .pv-graph-host svg { max-height: 6.5in; }
+	.pv-eyebrow { break-after: avoid; }
+`)}`;

@@ -25,9 +25,13 @@ import {
 	appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync,
 	realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { basename, extname, isAbsolute, join, resolve, sep } from "node:path";
-import { clock, escapeHtml, KINDS, pageShell, TOKEN_CSS, BASE_CSS, type Kind, type Theme } from "./shell.ts";
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { clock, escapeHtml, jsonForScript, KINDS, pageShell, TOKEN_CSS, BASE_CSS, type Kind, type Theme } from "./shell.ts";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
 
 export { KINDS, type Kind } from "./shell.ts";
 
@@ -55,7 +59,8 @@ export interface Origin {
 }
 
 export interface Visual {
-	title: string;
+	/** Required for a new page. On a republish, omit it to keep the page's title. */
+	title?: string;
 	/** Optional plain-text description for the page and index, at most 240 characters. */
 	summary?: string;
 	/** Body markup: elements, <style> and <script> tags. Not a full document. */
@@ -66,11 +71,21 @@ export interface Visual {
 	/** Required with `page`: the version this body was based on. Refused when the page has moved on. */
 	baseVersion?: number;
 	files?: FileRef[];
+	/** Names of attached files to drop from this version on. */
+	removeFiles?: string[];
 	origin?: Origin;
 }
 
-export interface VersionInfo { n: number; at: string; bytes: number; session?: string }
-export interface AttachedFile { as: string; bytes: number; mime: string }
+export interface VersionInfo {
+	n: number;
+	at: string;
+	bytes: number;
+	session?: string;
+	/** The files this version carries: name to content hash. Absent for a version without files. */
+	files?: Record<string, string>;
+}
+/** `sha` names the stored copy (_pv/<id>/blobs/<sha>); files attached before versions recorded them have none. */
+export interface AttachedFile { as: string; bytes: number; mime: string; sha?: string }
 export interface CheckSummary { status: string; issues: number; selfContained?: boolean; network?: string[] }
 
 export interface PageMeta {
@@ -119,6 +134,8 @@ export interface Note {
 	status: "open" | "resolved";
 	reply?: string;
 	resolvedAt?: string;
+	/** Set when a pi session was handed the note: which one, and when. Absent while the note waits for a session. */
+	delivered?: { at: string; key: string; session?: string };
 }
 
 /** Thrown when `baseVersion` is not the live version. The message tells the model what to do next. */
@@ -129,7 +146,9 @@ export class StaleBaseError extends Error {
 		super(
 			base === undefined
 				? `base_version is required to change page ${id}: it is at version ${meta.version}. Pass base_version: ${meta.version} if your change is based on that version (read_ui shows it).`
-				: `stale base_version ${base}: page ${id} is now at version ${meta.version} (published ${who?.at ?? meta.updated}${who?.session ? ` by session ${who.session}` : ""}). Read it again with read_ui, redo your change on version ${meta.version}, and retry with base_version: ${meta.version}.`,
+				: base > meta.version
+					? `base_version ${base} does not exist yet: page ${id} is at version ${meta.version}. Pass base_version: ${meta.version} (read_ui shows the current source).`
+					: `stale base_version ${base}: page ${id} is now at version ${meta.version} (published ${who?.at ?? meta.updated}${who?.session ? ` by session ${who.session}` : ""}). Read it again with read_ui, redo your change on version ${meta.version}, and retry with base_version: ${meta.version}.`,
 		);
 		this.name = "StaleBaseError";
 		this.current = meta.version;
@@ -148,7 +167,13 @@ function writeAtomic(file: string, data: string | Uint8Array): void {
 	renameSync(temp, file);
 }
 
-/** A directory as a lock: mkdir is atomic on every platform. Stale locks (a crashed writer) are broken after 30s. */
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
+
+/**
+ * A directory as a lock: mkdir is atomic on every platform. The holder writes its pid inside, so a
+ * lock left by a writer that died is taken over at once instead of blocking the next publish; a lock
+ * with no pid (the writer died between the two steps) is taken over after a second.
+ */
 function withLock<T>(lock: string, fn: () => T): T {
 	const until = Date.now() + 10_000;
 	for (;;) {
@@ -158,16 +183,20 @@ function withLock<T>(lock: string, fn: () => T): T {
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 			try {
-				if (Date.now() - statSync(lock).mtimeMs > 30_000) rmdirSync(lock);
+				const age = Date.now() - statSync(lock).mtimeMs;
+				let owner: number | undefined;
+				try { owner = Number(readFileSync(join(lock, "pid"), "utf8")) || undefined; } catch {}
+				if (owner ? !alive(owner) || age > 30_000 : age > 1000) rmSync(lock, { recursive: true, force: true });
 			} catch {}
 			if (Date.now() > until) throw new Error(`could not lock ${lock}: another publish has held it for 10s; retry`);
 			sleep(8 + Math.random() * 12);
 		}
 	}
 	try {
+		try { writeFileSync(join(lock, "pid"), String(process.pid)); } catch {}
 		return fn();
 	} finally {
-		try { rmdirSync(lock); } catch {}
+		try { rmSync(lock, { recursive: true, force: true }); } catch {}
 	}
 }
 
@@ -227,7 +256,8 @@ const excerpt = (text: string, offset: number) => oneLine(text.slice(Math.max(0,
 function maskRawText(html: string): string {
 	let out = "";
 	let at = 0;
-	const opener = /<!--|<(script|style|textarea|title)\b[^>]*>/gi;
+	// A tag name ends at whitespace, "/" or ">": <script-loader> and <style-guide> are custom elements, not raw text.
+	const opener = /<!--|<(script|style|textarea|title)(?=[\s/>])[^>]*>/gi;
 	for (let match = opener.exec(html); match; match = opener.exec(html)) {
 		const start = match.index + match[0].length;
 		const tag = match[1]?.toLowerCase();
@@ -266,9 +296,9 @@ export function validate(visual: Visual): void {
 				"Send body markup only: the page shell adds <!doctype>, <html>, <head> and <body>. To show such a tag as text, write it escaped (&lt;body&gt;); inside a <script> string it is already fine.",
 		);
 	}
-	const refresh = /<meta\b[^>]*http-equiv\s*=\s*["']?refresh/i.exec(markup);
+	const refresh = /<meta(?=[\s/>])[^>]*http-equiv\s*=\s*["']?refresh/i.exec(markup);
 	if (refresh) throw new Error(`line ${lineAt(markup, refresh.index)}: <meta http-equiv="refresh"> would send the reader to another address; remove it and link to the address instead`);
-	const base = /<base\b/i.exec(markup);
+	const base = /<base(?=[\s/>])/i.exec(markup);
 	if (base) throw new Error(`line ${lineAt(markup, base.index)}: <base> is not allowed (the page's Content-Security-Policy ignores it); use full URLs in links`);
 }
 
@@ -284,76 +314,143 @@ const MIME: Record<string, string> = {
 const isText = (mime: string) => mime.startsWith("text/") || /json|xml|svg/.test(mime);
 
 /**
- * Files a page must never carry: the same credentials the permission policy keeps from the read tool.
- * render_ui reads `files` itself, outside that policy, so it applies the rule here.
+ * The `path` rules of the permission policy (pi-permission-system/config.json and its per-machine
+ * config.local.json, beside this extension), as [pattern, decision] in file order. Empty when the
+ * policy is not installed next to this extension.
  */
-export function refuseSecretPath(path: string): void {
-	let real = resolve(path);
-	try { real = realpathSync(real); } catch {}
-	const home = homedir();
-	const inHome = real.startsWith(home + sep) ? real.slice(home.length + 1) : undefined;
-	const name = basename(real).toLowerCase();
-	const secret =
-		(/^\.env(\..+)?$/.test(name) && name !== ".env.example") ||
-		/\.(pem|key|p12|pfx)$/.test(name) ||
-		name === "auth.json" || name === ".netrc" || name === ".npmrc" ||
-		(inHome !== undefined && (
-			/^\.(ssh|gnupg|aws)(\/|$)/.test(inHome) ||
-			/^\.config\/(gh|gcloud|github-copilot)(\/|$)/.test(inHome) ||
-			/^\.pi\/[^/]+\/sessions(\/|$)/.test(inHome) ||
-			/^[^/]+\.local$/.test(inHome) ||
-			inHome === ".claude.json" || inHome === ".docker/config.json"
-		));
-	if (secret) throw new Error(`${path} looks like a credential or private file, so it cannot go into a page`);
+export function pathPolicy(): [string, string][] {
+	const rules: [string, string][] = [];
+	for (const name of ["config.json", "config.local.json"]) {
+		const config = readJson<{ permission?: { path?: Record<string, string> } }>(join(HERE, "..", "pi-permission-system", name));
+		for (const [pattern, decision] of Object.entries(config?.permission?.path ?? {})) if (typeof decision === "string") rules.push([pattern, decision]);
+	}
+	return rules;
 }
 
-/** Copy the referenced files into the page's own directory, so later versions do not depend on the originals. */
-function attachFiles(dir: string, id: string, refs: FileRef[], cwd: string | undefined): void {
-	if (!refs.length) return;
-	const target = join(pageDir(dir, id), "files");
-	mkdirSync(target, { recursive: true });
+/** Glob as the permission policy reads it: "*" matches any run of characters, "~" is the home directory. */
+const globMatches = (pattern: string, path: string, home: string) => {
+	const full = pattern.startsWith("~/") ? home + pattern.slice(1) : pattern;
+	return new RegExp(`^${full.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(path);
+};
+
+/**
+ * Files a page must never carry. render_ui and edit_ui read `file` and `files` themselves, outside
+ * the permission system, so the same rule is applied here: a path the policy's `path` rules deny
+ * (the last matching rule decides, as there) is refused. A short built-in list covers the same
+ * ground when the policy is not installed beside this extension, and a few names it does not list.
+ */
+export function refuseSecretPath(path: string, rules = pathPolicy()): void {
+	const given = resolve(path);
+	let real = given;
+	try { real = realpathSync(given); } catch {}
+	const home = homedir();
+	let homeReal = home;
+	try { homeReal = realpathSync(home); } catch {}
+	const refuse = () => { throw new Error(`${path} looks like a credential or private file (the permission policy denies reading it), so it cannot go into a page`); };
+	for (const candidate of new Set([given, real])) {
+		// As the policy sees it: under the home directory whichever way that is spelled.
+		const spelled = candidate.startsWith(homeReal + sep) ? home + candidate.slice(homeReal.length) : candidate;
+		let decision = "";
+		for (const [pattern, verdict] of rules) if (pattern !== "*" && (globMatches(pattern, spelled, home) || globMatches(pattern, basename(spelled), home))) decision = verdict;
+		if (decision === "deny") refuse();
+		if (decision === "allow") continue;
+		const inHome = spelled.startsWith(home + sep) ? spelled.slice(home.length + 1) : undefined;
+		const name = basename(spelled).toLowerCase();
+		const secret =
+			(/(^|\.)env(\..+)?$/.test(name) && !name.endsWith(".env.example")) ||
+			/\.(pem|key|p12|pfx)$/.test(name) ||
+			name === "auth.json" || name === ".netrc" || name === ".npmrc" ||
+			(inHome !== undefined && (
+				/^\.(ssh|gnupg|aws)(\/|$)/.test(inHome) ||
+				/^\.config\/(gh|gcloud|github-copilot)(\/|$)/.test(inHome) ||
+				/^\.pi\/[^/]+\/sessions(\/|$)/.test(inHome) ||
+				/^[^/]+\.local$/.test(inHome) ||
+				inHome === ".claude.json" || inHome === ".docker/config.json"
+			));
+		if (secret) refuse();
+	}
+}
+
+/** sha256 of the content, 16 hex digits: the name of a stored attached file. */
+const shaOf = (data: Uint8Array) => createHash("sha256").update(data).digest("hex").slice(0, 16);
+const blobFile = (dir: string, id: string, sha: string) => join(pageDir(dir, id), "blobs", sha);
+/** The bytes of an attached file: its stored copy, or (attached before copies were named by content) files/<name>. */
+const fileBytes = (dir: string, id: string, file: AttachedFile) => readFileSync(file.sha ? blobFile(dir, id, file.sha) : join(pageDir(dir, id), "files", file.as));
+
+/**
+ * The file set of the next version: the current one, plus `refs` read from disk (a file with the
+ * same name is replaced), minus `remove`. New content is stored under its hash, so nothing a kept
+ * version uses is overwritten, and a publish that fails afterwards attaches nothing.
+ */
+function stageFiles(dir: string, id: string, current: AttachedFile[], refs: FileRef[], remove: string[], cwd: string | undefined): AttachedFile[] {
+	const files = new Map(current.map((file) => [file.as, file]));
+	for (const name of remove) {
+		if (!files.delete(name)) throw new Error(`remove_files: no attached file "${name}"; attached: ${[...files.keys()].join(", ") || "none"}`);
+	}
 	for (const ref of refs) {
 		if (!ref?.path) throw new Error("files: every entry needs a path");
 		const source = isAbsolute(ref.path) ? ref.path : resolve(cwd ?? process.cwd(), ref.path);
 		refuseSecretPath(source);
 		const as = ref.as ?? basename(source);
 		if (!/^[\w][\w.-]{0,99}$/.test(as)) throw new Error(`files: "${as}" is not a usable name; use letters, digits, dot, dash and underscore (set "as")`);
-		let size: number;
+		let data: Buffer;
 		try {
 			const stat = statSync(source);
 			if (!stat.isFile()) throw new Error("not a file");
-			size = stat.size;
+			if (stat.size > MAX_FILE_BYTES) throw Object.assign(new Error("too big"), { size: stat.size });
+			data = readFileSync(source);
 		} catch (error) {
+			const size = (error as { size?: number }).size;
+			if (size) throw new Error(`files: ${as} is ${size} bytes, over the ${MAX_FILE_BYTES} limit for one file; reduce or sample it first`);
 			throw new Error(`files: cannot read ${source} (${(error as Error).message})`);
 		}
-		if (size > MAX_FILE_BYTES) throw new Error(`files: ${as} is ${size} bytes, over the ${MAX_FILE_BYTES} limit for one file; reduce or sample it first`);
-		if (!MIME[extname(as).toLowerCase()]) throw new Error(`files: ${as} has an extension the page cannot use; supported: ${Object.keys(MIME).join(" ")}`);
-		copyFileSync(source, join(target, as));
+		const mime = MIME[extname(as).toLowerCase()];
+		if (!mime) throw new Error(`files: ${as} has an extension the page cannot use; supported: ${Object.keys(MIME).join(" ")}`);
+		const sha = shaOf(data);
+		mkdirSync(join(pageDir(dir, id), "blobs"), { recursive: true });
+		if (!existsSync(blobFile(dir, id, sha))) writeAtomic(blobFile(dir, id, sha), data);
+		files.set(as, { as, bytes: data.length, mime, sha });
 	}
-}
-
-function attached(dir: string, id: string): (AttachedFile & { file: string })[] {
-	const target = join(pageDir(dir, id), "files");
-	if (!existsSync(target)) return [];
-	return readdirSync(target).sort().map((as) => {
-		const file = join(target, as);
-		return { as, file, bytes: statSync(file).size, mime: MIME[extname(as).toLowerCase()] ?? "application/octet-stream" };
-	});
+	return [...files.values()].sort((a, b) => a.as.localeCompare(b.as));
 }
 
 /** Resolve `pv-file:name` references to data URIs and collect text files for pv.file(). */
-function inlineFiles(body: string, files: (AttachedFile & { file: string })[]): { body: string; data: Record<string, string> } {
+function inlineFiles(dir: string, id: string, body: string, files: AttachedFile[]): { body: string; data: Record<string, string> } {
 	const byName = new Map(files.map((file) => [file.as, file]));
 	const data: Record<string, string> = {};
-	for (const file of files) if (isText(file.mime)) data[file.as] = readFileSync(file.file, "utf8");
+	for (const file of files) if (isText(file.mime)) data[file.as] = fileBytes(dir, id, file).toString("utf8");
 	const out = body.replace(/pv-file:([\w][\w.-]*)/g, (_all, name: string) => {
 		// A trailing dot is sentence punctuation, not part of the name.
 		const key = byName.has(name) ? name : name.replace(/\.+$/, "");
 		const file = byName.get(key);
 		if (!file) throw new Error(`the page refers to pv-file:${name}, but no such file is attached (attached: ${[...byName.keys()].join(", ") || "none"}); pass it in files: [{path, as: "${name}"}]`);
-		return `data:${file.mime};base64,${readFileSync(file.file).toString("base64")}${name.slice(key.length)}`;
+		return `data:${file.mime};base64,${fileBytes(dir, id, file).toString("base64")}${name.slice(key.length)}`;
 	});
 	return { body: out, data };
+}
+
+// A superseded version is kept as its rendered file with the attached files' contents taken out
+// (each replaced by a short mark naming the stored copy), so ten versions of a page with a 5 MB
+// CSV do not hold ten copies of it. readVersion() puts them back.
+const BLOB_MARK = /@@pv-blob:([0-9a-f]{16}):(json|b64)@@/g;
+function deflate(dir: string, id: string, html: string, files: AttachedFile[]): string {
+	let out = html;
+	for (const file of files) {
+		if (!file.sha || file.bytes < 512) continue;
+		const bytes = fileBytes(dir, id, file);
+		if (isText(file.mime)) out = out.split(jsonForScript(bytes.toString("utf8"))).join(`@@pv-blob:${file.sha}:json@@`);
+		out = out.split(bytes.toString("base64")).join(`@@pv-blob:${file.sha}:b64@@`);
+	}
+	return out;
+}
+function inflate(dir: string, id: string, html: string): string {
+	if (!html.includes("@@pv-blob:")) return html;
+	return html.replace(BLOB_MARK, (mark, sha: string, form: string) => {
+		try {
+			const bytes = readFileSync(blobFile(dir, id, sha));
+			return form === "json" ? jsonForScript(bytes.toString("utf8")) : bytes.toString("base64");
+		} catch { return mark; }
+	});
 }
 
 // ---- meta ---------------------------------------------------------------
@@ -444,15 +541,26 @@ export function listPages(dir: string): string[] {
 
 export interface Query { query?: string; project?: string; session?: string; limit?: number }
 
-/** Pages whose id, title, summary or project contains every word of the query. */
+/**
+ * Pages whose id, title, summary, project or kind contains every word of the query, best match first:
+ * the whole query in the title, then every word in the title, then matches elsewhere; newest first within each.
+ */
 export function findVisuals(dir: string, { query, project, session, limit }: Query = {}): PageMeta[] {
-	const words = (query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-	const found = listVisuals(dir).filter((page) => {
-		if (project && page.project !== project) return false;
-		if (session && page.session !== session) return false;
-		const hay = `${page.id} ${page.title} ${page.summary ?? ""} ${page.project ?? ""} ${page.kind}`.toLowerCase();
-		return words.every((word) => hay.includes(word));
-	});
+	const phrase = (query ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+	const words = phrase.split(" ").filter(Boolean);
+	const ranked: [number, PageMeta][] = [];
+	for (const page of listVisuals(dir).sort((a, b) => b.updated.localeCompare(a.updated) || b.id.localeCompare(a.id))) {
+		if (project && page.project !== project) continue;
+		if (session && page.session !== session) continue;
+		const title = page.title.toLowerCase();
+		const hay = `${page.id} ${title} ${page.summary ?? ""} ${page.project ?? ""} ${page.kind}`.toLowerCase();
+		if (!words.every((word) => hay.includes(word))) continue;
+		const titleWords = title.split(/[^\p{L}\p{N}]+/u);
+		const rank = !words.length ? 0 : title === phrase ? 0 : title.includes(phrase) && words.every((word) => titleWords.includes(word)) ? 1 : title.includes(phrase) ? 2 : words.every((word) => title.includes(word)) ? 3 : 4;
+		ranked.push([rank, page]);
+	}
+	// Pinned pages lead only when nothing was asked for.
+	const found = ranked.sort((a, b) => a[0] - b[0] || (words.length ? 0 : Number(Boolean(b[1].pinned)) - Number(Boolean(a[1].pinned)))).map(([, page]) => page);
 	return limit ? found.slice(0, limit) : found;
 }
 
@@ -487,35 +595,41 @@ const theme = (): Theme => {
 
 interface Draft { title: string; summary?: string; kind: Kind; body: string }
 
-/** Write version `meta.version` of a page: source, rendered live file, meta. The caller holds the page lock. */
-function commit(dir: string, meta: PageMeta, draft: Draft, origin: Origin | undefined, now: Date): SavedVisual {
+/** Write version `meta.version` of a page with the given files: source, rendered live file, meta. The caller holds the page lock. */
+function commit(dir: string, meta: PageMeta, draft: Draft, files: AttachedFile[], origin: Origin | undefined, now: Date): SavedVisual {
 	const id = meta.id;
-	const files = attached(dir, id);
-	const { body, data } = inlineFiles(draft.body, files);
+	const { body, data } = inlineFiles(dir, id, draft.body, files);
 	const page = pageShell({ id, version: meta.version, title: draft.title, summary: draft.summary, kind: draft.kind, theme: theme(), body, data, now });
 	const bytes = Buffer.byteLength(page);
 	if (bytes > MAX_PAGE_BYTES) throw new Error(`the page with its attached files is ${bytes} bytes, over the ${MAX_PAGE_BYTES} limit; attach less or reduce the files`);
 	const live = liveFile(dir, id);
 	const previous = meta.version - 1;
-	if (previous >= 1 && existsSync(live)) copyFileSync(live, join(pageDir(dir, id), `v${previous}.html`));
+	if (previous >= 1 && existsSync(live)) writeFileSync(join(pageDir(dir, id), `v${previous}.html`), deflate(dir, id, readFileSync(live, "utf8"), meta.files ?? []));
 	writeFileSync(join(pageDir(dir, id), `v${meta.version}.body.html`), draft.body);
 	writeAtomic(live, page);
 	const at = now.toISOString();
 	Object.assign(meta, {
-		name: `${id}.html`, title: draft.title, summary: draft.summary, kind: draft.kind, updated: at,
-		files: files.map(({ as, bytes: size, mime }) => ({ as, bytes: size, mime })),
+		name: `${id}.html`, title: draft.title, summary: draft.summary, kind: draft.kind, updated: at, files,
 		cwd: origin?.cwd ?? meta.cwd, project: origin?.project ?? meta.project, session: origin?.session ?? meta.session,
 	});
 	delete meta.check;
-	meta.versions.push({ n: meta.version, at, bytes, session: origin?.session });
+	const carried = Object.fromEntries(files.filter((file) => file.sha).map((file) => [file.as, file.sha!]));
+	meta.versions.push({ n: meta.version, at, bytes, session: origin?.session, ...(Object.keys(carried).length ? { files: carried } : {}) });
 	// Old rendered versions are pruned; their sources stay.
 	for (const old of meta.versions.slice(0, -KEPT_RENDERED_VERSIONS - 1)) rmSync(join(pageDir(dir, id), `v${old.n}.html`), { force: true });
 	writeMeta(dir, meta);
 	return { id, name: `${id}.html`, file: live, version: meta.version, created: meta.version === 1, meta };
 }
 
+/** Rebuild the index after a change that is already on disk: a failure here must not fail the change. */
+function reindex(dir: string): void {
+	try { writeIndex(dir); } catch (error) { console.error(`pi-visual: the index was not rebuilt (${(error as Error).message}); the next change rebuilds it`); }
+}
+
+interface Change { draft: Draft; files?: (current: AttachedFile[], meta: PageMeta) => AttachedFile[] }
+
 /** Change an existing page under its lock, after checking the caller's base version. */
-function revise(dir: string, ref: string, baseVersion: number | undefined, change: (current: Draft, meta: PageMeta) => Draft, files: FileRef[] | undefined, origin: Origin | undefined, now: Date): SavedVisual {
+function revise(dir: string, ref: string, baseVersion: number | undefined, change: (current: Draft, meta: PageMeta) => Draft, attach: { files?: FileRef[]; remove?: string[]; from?: number }, origin: Origin | undefined, now: Date): SavedVisual {
 	const id = resolvePage(dir, ref);
 	mkdirSync(pageDir(dir, id), { recursive: true });
 	const saved = withLock(join(pageDir(dir, id), ".lock"), () => {
@@ -524,12 +638,23 @@ function revise(dir: string, ref: string, baseVersion: number | undefined, chang
 		const current: Draft = { title: meta.title, summary: meta.summary, kind: meta.kind, body: readBody(dir, id, meta.version) };
 		const next = change(current, meta);
 		validate({ title: next.title, summary: next.summary, html: next.body, kind: next.kind });
-		attachFiles(dir, id, files ?? [], origin?.cwd);
-		meta.version += 1;
-		return commit(dir, meta, { ...next, title: oneLine(next.title), summary: next.summary ? oneLine(next.summary) || undefined : undefined }, origin, now);
+		const start = attach.from === undefined ? meta.files ?? [] : filesOfVersion(dir, id, meta, attach.from);
+		const files = stageFiles(dir, id, start, attach.files ?? [], attach.remove ?? [], origin?.cwd);
+		// Work on a copy: if the commit throws (a missing pv-file, a page over the size limit), nothing has changed.
+		const draftMeta: PageMeta = JSON.parse(JSON.stringify(meta));
+		draftMeta.version += 1;
+		return commit(dir, draftMeta, { ...next, title: oneLine(next.title), summary: next.summary ? oneLine(next.summary) || undefined : undefined }, files, origin, now);
 	});
-	writeIndex(dir);
+	reindex(dir);
 	return saved;
+}
+
+/** The files a given version carried, as attachments. */
+function filesOfVersion(dir: string, id: string, meta: PageMeta, version: number): AttachedFile[] {
+	const entry = meta.versions.find((item) => item.n === version);
+	if (!entry) throw new Error(`page ${id} has no version ${version}; it has versions ${meta.versions.map((item) => item.n).join(", ")}`);
+	if (version === meta.version) return meta.files ?? [];
+	return Object.entries(entry.files ?? {}).map(([as, sha]) => ({ as, sha, bytes: statSync(blobFile(dir, id, sha)).size, mime: MIME[extname(as).toLowerCase()] ?? "application/octet-stream" }));
 }
 
 /**
@@ -538,14 +663,16 @@ function revise(dir: string, ref: string, baseVersion: number | undefined, chang
  * same URL, and refuses when the page has changed since `baseVersion`.
  */
 export function saveVisual(dir: string, visual: Visual, now = new Date()): SavedVisual {
-	validate(visual);
-	const draft = (kind: Kind): Draft => ({ title: oneLine(visual.title), summary: visual.summary ? oneLine(visual.summary) || undefined : undefined, kind, body: visual.html });
 	if (visual.page !== undefined) {
-		return revise(dir, visual.page, visual.baseVersion, (current) => draft(visual.kind ?? current.kind), visual.files, visual.origin, now);
+		// A republish keeps the title and summary it does not restate.
+		return revise(dir, visual.page, visual.baseVersion, (current) => ({ title: visual.title ?? current.title, summary: visual.summary ?? current.summary, kind: visual.kind ?? current.kind, body: visual.html }), { files: visual.files, remove: visual.removeFiles }, visual.origin, now);
 	}
+	validate(visual);
+	const title = visual.title ?? "";
+	const draft = (kind: Kind): Draft => ({ title: oneLine(title), summary: visual.summary ? oneLine(visual.summary) || undefined : undefined, kind, body: visual.html });
 	mkdirSync(dataDir(dir), { recursive: true });
 	const { date, hh, mm } = clock(now);
-	const base = `${date}-${hh}${mm}-${slugify(visual.title)}`;
+	const base = `${date}-${hh}${mm}-${slugify(title)}`;
 	// mkdir is the reservation: two sessions publishing the same title in the same minute get different ids.
 	let id = base;
 	for (let n = 2; ; n++) {
@@ -560,16 +687,16 @@ export function saveVisual(dir: string, visual: Visual, now = new Date()): Saved
 	}
 	let saved: SavedVisual;
 	try {
-		attachFiles(dir, id, visual.files ?? [], visual.origin?.cwd);
+		const files = stageFiles(dir, id, [], visual.files ?? [], [], visual.origin?.cwd);
 		const at = now.toISOString();
 		const meta: PageMeta = { id, name: `${id}.html`, title: "", kind: "explainer", version: 1, created: at, updated: at, versions: [], files: [] };
-		saved = commit(dir, meta, draft(visual.kind ?? "explainer"), visual.origin, now);
+		saved = commit(dir, meta, draft(visual.kind ?? "explainer"), files, visual.origin, now);
 	} catch (error) {
 		rmSync(pageDir(dir, id), { recursive: true, force: true });
 		rmSync(liveFile(dir, id), { force: true });
 		throw error;
 	}
-	writeIndex(dir);
+	reindex(dir);
 	return saved;
 }
 
@@ -601,12 +728,14 @@ export interface EditRequest {
 	summary?: string;
 	kind?: Kind;
 	files?: FileRef[];
+	/** Names of attached files to drop. */
+	removeFiles?: string[];
 	origin?: Origin;
 }
 
 /** Publish the next version of a page by replacing text in its source, without resending the page. */
 export function editVisual(dir: string, request: EditRequest, now = new Date()): SavedVisual {
-	if (!request.edits?.length && request.title === undefined && request.summary === undefined && request.kind === undefined && !request.files?.length) {
+	if (!request.edits?.length && request.title === undefined && request.summary === undefined && request.kind === undefined && !request.files?.length && !request.removeFiles?.length) {
 		throw new Error("nothing to change: pass edits, or a new title, summary, kind or files");
 	}
 	return revise(dir, request.page, request.baseVersion, (current) => ({
@@ -614,7 +743,17 @@ export function editVisual(dir: string, request: EditRequest, now = new Date()):
 		summary: request.summary ?? current.summary,
 		kind: request.kind ?? current.kind,
 		body: applyEdits(current.body, request.edits ?? []),
-	}), request.files, request.origin, now);
+	}), { files: request.files, remove: request.removeFiles }, request.origin, now);
+}
+
+/**
+ * Publish an earlier version again as the page's next version: its source and the files it
+ * carried. History is kept; this is "go back to version N", not an undo of the versions between.
+ */
+export function restoreVisual(dir: string, request: { page: string; baseVersion: number; version: number; origin?: Origin }, now = new Date()): SavedVisual {
+	const id = resolvePage(dir, request.page);
+	const body = readVisual(dir, id, request.version).body;
+	return revise(dir, id, request.baseVersion, (current) => ({ ...current, body }), { from: request.version }, request.origin, now);
 }
 
 function readBody(dir: string, id: string, version: number): string {
@@ -644,6 +783,13 @@ export function versionFile(dir: string, id: string, version?: number): string |
 	return existsSync(file) ? file : undefined;
 }
 
+/** The rendered page of one version, complete: the live file, or a kept older one with its attached files put back. */
+export function readVersion(dir: string, id: string, version?: number): string | undefined {
+	const file = versionFile(dir, id, version);
+	if (!file) return undefined;
+	try { return inflate(dir, id, readFileSync(file, "utf8")); } catch { return undefined; }
+}
+
 export function pinVisual(dir: string, ref: string, pinned: boolean): PageMeta {
 	const id = resolvePage(dir, ref);
 	mkdirSync(pageDir(dir, id), { recursive: true });
@@ -653,7 +799,7 @@ export function pinVisual(dir: string, ref: string, pinned: boolean): PageMeta {
 		writeMeta(dir, current);
 		return current;
 	});
-	writeIndex(dir);
+	reindex(dir);
 	return meta;
 }
 
@@ -670,8 +816,68 @@ export function deleteVisual(dir: string, ref: string): { id: string; title: str
 	mkdirSync(target, { recursive: true });
 	renameSync(liveFile(dir, id), join(target, `${id}.html`));
 	if (existsSync(pageDir(dir, id))) renameSync(pageDir(dir, id), join(target, "data"));
-	writeIndex(dir);
+	reindex(dir);
 	return { id, title: meta?.title ?? id, trash: target };
+}
+
+/** Pages in the trash, newest deletion first. */
+export function listTrash(dir: string): { id: string; title: string; deleted: string; entry: string }[] {
+	const trash = join(dataDir(dir), ".trash");
+	let entries: string[] = [];
+	try { entries = readdirSync(trash); } catch { return []; }
+	return entries.flatMap((entry) => {
+		const match = /^(.*)--(\d+)$/.exec(entry);
+		if (!match) return [];
+		const meta = readJson<PageMeta>(join(trash, entry, "data", "meta.json"));
+		return [{ id: match[1], title: meta?.title ?? match[1], deleted: new Date(Number(match[2])).toISOString(), entry }];
+	}).sort((a, b) => b.deleted.localeCompare(a.deleted));
+}
+
+/** Bring a deleted page back at its old id and URL. `ref` is its id or words from its title. */
+export function restoreDeleted(dir: string, ref: string): { id: string; title: string } {
+	const needle = String(ref ?? "").trim().toLowerCase().replace(/\.html$/, "");
+	if (!needle) throw new Error("say which deleted page: its id or words from its title");
+	const all = listTrash(dir);
+	const matches = all.filter((item) => item.id.toLowerCase() === needle);
+	const found = matches.length ? matches : all.filter((item) => item.id.toLowerCase().includes(needle) || item.title.toLowerCase().includes(needle));
+	if (!found.length) throw new Error(`no deleted page matches "${ref}"; in the trash: ${all.slice(0, 8).map((item) => `${item.id} ("${item.title}")`).join(", ") || "nothing"}`);
+	const ids = new Set(found.map((item) => item.id));
+	if (ids.size > 1) throw new Error(`"${ref}" matches ${ids.size} deleted pages; use an id: ${[...ids].slice(0, 6).join(", ")}`);
+	const item = found[0];
+	if (existsSync(liveFile(dir, item.id)) || existsSync(pageDir(dir, item.id))) throw new Error(`a page with the id ${item.id} exists again; delete or rename it first`);
+	const from = join(dataDir(dir), ".trash", item.entry);
+	if (existsSync(join(from, "data"))) renameSync(join(from, "data"), pageDir(dir, item.id));
+	renameSync(join(from, `${item.id}.html`), liveFile(dir, item.id));
+	rmSync(from, { recursive: true, force: true });
+	reindex(dir);
+	return { id: item.id, title: item.title };
+}
+
+/**
+ * Markup slips the browser forgives and the reader then sees as a broken layout: ids used twice and
+ * block elements opened more often than closed. Returned as check issues; the page is still saved.
+ */
+export function lintBody(html: string): string[] {
+	let markup = html;
+	try { markup = maskRawText(html); } catch { return []; }
+	const out: string[] = [];
+	const ids = new Map<string, number>();
+	for (const match of markup.matchAll(/<[a-z][^>]*?\sid\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+		const id = match[1] ?? match[2] ?? match[3];
+		if (id) ids.set(id, (ids.get(id) ?? 0) + 1);
+	}
+	const twice = [...ids].filter(([, n]) => n > 1).map(([id, n]) => `"${id}" ×${n}`);
+	if (twice.length) out.push(`${twice.length === 1 ? "an id is" : "ids are"} used more than once: ${twice.slice(0, 5).join(", ")}${twice.length > 5 ? ", …" : ""}. Fix: make each id unique; getElementById, label for= and #links reach only the first`);
+	for (const tag of ["div", "section", "figure", "table", "ul", "ol", "details", "article", "aside", "nav", "form", "fieldset"]) {
+		const open = (markup.match(new RegExp(`<${tag}(?=[\\s/>])`, "gi")) ?? []).length;
+		const close = (markup.match(new RegExp(`</${tag}\\s*>`, "gi")) ?? []).length;
+		if (open !== close) {
+			out.push(open > close
+				? `${open - close} <${tag}> ${open - close === 1 ? "is" : "are"} never closed (${open} opened, ${close} closed). Fix: add the missing </${tag}>; everything after it is being drawn inside it`
+				: `${close - open} </${tag}> ${close - open === 1 ? "has" : "have"} no opening tag (${open} opened, ${close} closed). Fix: remove the stray </${tag}> or add the missing <${tag}>`);
+		}
+	}
+	return out;
 }
 
 /** Record what the browser check found, for the index and for list_ui. */
@@ -679,14 +885,16 @@ export function recordCheck(dir: string, id: string, check: CheckSummary, thumb?
 	try {
 		mkdirSync(pageDir(dir, id), { recursive: true });
 		if (thumb) writeAtomic(join(pageDir(dir, id), "thumb.png"), thumb);
-		const meta = readJson<PageMeta>(metaFile(dir, id));
-		if (meta) {
+		// Under the page lock: a publish that lands between this read and write must not be undone.
+		withLock(join(pageDir(dir, id), ".lock"), () => {
+			const meta = readJson<PageMeta>(metaFile(dir, id));
+			if (!meta) return;
 			meta.check = check;
 			const last = meta.versions.at(-1);
 			try { if (last) last.bytes = statSync(liveFile(dir, id)).size; } catch {}
 			writeMeta(dir, meta);
-		}
-		writeIndex(dir);
+		});
+		reindex(dir);
 	} catch {}
 }
 
@@ -720,7 +928,7 @@ export function addNote(dir: string, ref: string, input: { text: string; version
 		return created;
 	});
 	appendFileSync(join(dataDir(dir), "notes.log"), `${JSON.stringify({ page: id, id: note.id, at: note.at })}\n`);
-	writeIndex(dir);
+	reindex(dir);
 	return note;
 }
 
@@ -738,8 +946,107 @@ export function updateNotes(dir: string, ref: string, changes: { id: string; rep
 		writeAtomic(notesFile(dir, id), `${JSON.stringify(all, null, 1)}\n`);
 		return all;
 	});
-	writeIndex(dir);
+	reindex(dir);
 	return notes;
+}
+
+// ---- which sessions are running, and who gets a note -----------------------
+
+const sessionsDir = (dir: string) => join(dataDir(dir), "sessions");
+/** A session touches its file every few seconds; one not touched for this long is gone. */
+const SESSION_FRESH_MS = 20_000;
+
+export interface SessionInfo {
+	/** Unique per running extension instance; a resumed session has the same `session` and a new key. */
+	key: string;
+	session?: string;
+	project?: string;
+	pid: number;
+	at: string;
+}
+
+/** Say "this session is running": called at session start and every few seconds after. */
+export function touchSession(dir: string, info: { key: string; session?: string; project?: string }, now = new Date()): void {
+	if (!/^[\w-]{1,80}$/.test(info.key)) throw new Error("session key must be letters, digits, dash or underscore");
+	mkdirSync(sessionsDir(dir), { recursive: true });
+	writeAtomic(join(sessionsDir(dir), `${info.key}.json`), JSON.stringify({ ...info, pid: process.pid, at: now.toISOString() } satisfies SessionInfo));
+}
+
+export function forgetSession(dir: string, key: string): void {
+	if (/^[\w-]{1,80}$/.test(key)) rmSync(join(sessionsDir(dir), `${key}.json`), { force: true });
+}
+
+/** Sessions that touched their file recently. Files left by sessions that ended without saying so are removed. */
+export function liveSessions(dir: string, now = Date.now()): SessionInfo[] {
+	let names: string[] = [];
+	try { names = readdirSync(sessionsDir(dir)); } catch { return []; }
+	const live: SessionInfo[] = [];
+	for (const name of names) {
+		if (!name.endsWith(".json")) continue;
+		const file = join(sessionsDir(dir), name);
+		const info = readJson<SessionInfo>(file);
+		const age = now - (info ? Date.parse(info.at) : 0);
+		if (info && typeof info.key === "string" && age < SESSION_FRESH_MS) live.push(info);
+		else if (!(age < 3_600_000)) rmSync(file, { force: true });
+	}
+	return live;
+}
+
+/**
+ * Who a note on this page would reach right now: the session that made the page
+ * ("owner"), another running session in the same project ("project"), or nobody.
+ */
+export function listener(dir: string, page: PageMeta, live = liveSessions(dir)): { via: "owner" | "project"; session: SessionInfo } | undefined {
+	const owner = page.session ? live.find((item) => item.session === page.session) : undefined;
+	if (owner) return { via: "owner", session: owner };
+	const peer = page.project ? live.find((item) => item.project === page.project) : undefined;
+	return peer ? { via: "project", session: peer } : undefined;
+}
+
+export interface ClaimedNote { page: PageMeta; note: Note; via: "owner" | "project" }
+
+/**
+ * Take the open notes this session should be told about, and mark them as handed to it.
+ *
+ * A note goes to the session that made (or last published) the page while that
+ * session is running. When it is not, the note goes to a running session in the
+ * same project, or waits for the next one that starts there. A note already
+ * handed to a session that has since ended is handed over again, since nobody
+ * may have acted on it. Marking happens under the page lock, so two sessions
+ * never both take one note.
+ */
+export function claimNotes(dir: string, me: { key: string; session?: string; project?: string; owns?: (page: PageMeta) => boolean }, now = new Date()): ClaimedNote[] {
+	const live = liveSessions(dir, now.getTime());
+	const claimed: ClaimedNote[] = [];
+	for (const page of listVisuals(dir)) {
+		if (!page.notes?.open || page.legacy) continue;
+		const mine = Boolean(me.owns?.(page)) || Boolean(me.session && page.session === me.session);
+		const ownerElsewhere = live.some((item) => item.key !== me.key && page.session && item.session === page.session);
+		const sameProject = Boolean(me.project && page.project === me.project);
+		if (!mine && (ownerElsewhere || !sameProject)) continue;
+		const wanted = (note: Note) => {
+			if (note.status !== "open") return false;
+			const to = note.delivered;
+			if (!to) return true;
+			if (to.key === me.key || (me.session && to.session === me.session)) return false;
+			// Handed to another session: leave it there while that session is running.
+			return !live.some((item) => item.key === to.key);
+		};
+		try {
+			if (!readNotes(dir, page.id).some(wanted)) continue;
+			withLock(join(pageDir(dir, page.id), ".lock"), () => {
+				const all = readJson<Note[]>(notesFile(dir, page.id)) ?? [];
+				const taken = all.filter(wanted);
+				if (!taken.length) return;
+				for (const note of taken) {
+					note.delivered = { at: now.toISOString(), key: me.key, session: me.session };
+					claimed.push({ page, note, via: mine ? "owner" : "project" });
+				}
+				writeAtomic(notesFile(dir, page.id), `${JSON.stringify(all, null, 1)}\n`);
+			});
+		} catch {}
+	}
+	return claimed;
 }
 
 /** How the agent should read one note: what the reader pointed at, then what they wrote. */

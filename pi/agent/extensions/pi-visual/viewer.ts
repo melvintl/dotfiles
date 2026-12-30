@@ -4,8 +4,8 @@
  * The published page itself is served sandboxed (see server.ts), so it cannot
  * reach other pages, the API or shared browser storage. Everything that needs
  * trust lives here, outside the frame: leaving notes for the agent, switching
- * versions, reloading when the agent publishes a new version, printing, and
- * holding pv.store data across reloads.
+ * versions, reloading when the agent publishes a new version (keeping the
+ * reader's place), printing, and holding pv.store data across reloads.
  *
  * The frame tells the viewer what the reader pointed at (postMessage, see
  * runtime.js); only the viewer talks to the API, so a page's own script
@@ -50,7 +50,19 @@ a { color: var(--blue); }
 #composer .primary { background: var(--blue); color: var(--bg); border-color: var(--blue); font-weight: 600; }
 #status { position: fixed; left: 16px; bottom: 16px; z-index: 10; color: var(--red); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
 #status:empty { display: none; }
-@media print { #bar, #panel, #composer, #banner, #status { display: none; } }
+#panel li .row .waiting { color: var(--yellow); }
+#bar.is-small > :not(#hide) { display: none; }
+#bar.is-small { padding: 2px; opacity: .55; }
+#bar.is-small:hover, #bar.is-small:focus-within { opacity: 1; }
+#hide { padding: 5px 8px; color: var(--soft); border-color: transparent; background: none; }
+iframe:fullscreen { background: var(--bg); }
+/* Printing the viewer prints the page: the frame takes the page's printed height (reported by the page,
+   for two paper widths; 100vw is the paper's content width here) and flows over as many sheets as it needs. */
+@media print {
+	#bar, #panel, #composer, #banner, #status { display: none !important; }
+	html, body { height: auto; background: #fff; }
+	iframe { position: static; display: block; width: 100%; height: calc(var(--pv-print-a, 1000) * 1px + (100vw - var(--pv-print-w, 718) * 1px) * var(--pv-print-k, 0)); background: #fff; }
+}
 `;
 
 // Runs in the viewer page. Kept free of template literals so it can sit inside one.
@@ -63,7 +75,8 @@ const VIEWER_JS = String.raw`
 	let live = page.version;
 	let shown = Number(params.get("v")) || live;
 	let notes = page.notes;
-	let scrollY = 0;
+	let place = { y: 0 };
+	let listening = page.listening;
 	let noting = false;
 	let target = null;
 	const storeKey = "pv-store:" + page.id;
@@ -76,14 +89,14 @@ const VIEWER_JS = String.raw`
 	const say = (text) => { $("status").textContent = text || ""; if (text) setTimeout(() => { if ($("status").textContent === text) $("status").textContent = ""; }, 6000); };
 	const send = (message) => frame.contentWindow?.postMessage(message, "*");
 
-	function load(version, keepScroll) {
+	function load(version, keepPlace) {
 		shown = version;
-		if (!keepScroll) scrollY = 0;
-		// What pv.store saved travels in through the frame's name: the sandboxed page has no storage of its own.
-		let data = {};
-		try { data = JSON.parse(localStorage.getItem(storeKey) || "{}"); } catch {}
-		frame.name = JSON.stringify({ pvStore: page.id, data });
-		frame.src = "/" + encodeURIComponent(page.name) + "?v=" + version + "&t=" + Date.now();
+		if (!keepPlace) place = { y: 0 };
+		// What pv.store saved travels in after "#pv-store=": the sandboxed page has no storage of its own,
+		// and this way the data is there before the page's first script runs.
+		let data = "{}";
+		try { data = JSON.stringify(JSON.parse(localStorage.getItem(storeKey) || "{}")); } catch {}
+		frame.src = "/" + encodeURIComponent(page.name) + "?v=" + version + "&t=" + Date.now() + "#pv-store=" + encodeURIComponent(data);
 		const url = new URL(location.href);
 		if (version === live) url.searchParams.delete("v"); else url.searchParams.set("v", version);
 		history.replaceState(null, "", url);
@@ -135,7 +148,10 @@ const VIEWER_JS = String.raw`
 			const row = document.createElement("div");
 			row.className = "row";
 			const state = document.createElement("span");
-			state.textContent = note.status === "open" ? "Open · sent to the pi session that made this page" : "Resolved by the agent";
+			if (note.status !== "open") state.textContent = "Resolved by the agent";
+			else if (note.delivered) state.textContent = "Open · handed to a pi session at " + new Date(note.delivered.at).toLocaleTimeString([], { timeStyle: "short" });
+			else if (listening) state.textContent = "Open · on its way to the pi session " + (listening === "owner" ? "that made this page" : "running in this project");
+			else { state.textContent = "Waiting · no pi session is running for this project. The next one that starts there gets it."; state.className = "waiting"; }
 			const remove = document.createElement("button");
 			remove.textContent = "Remove";
 			remove.addEventListener("click", async () => {
@@ -186,12 +202,25 @@ const VIEWER_JS = String.raw`
 		const message = event.data;
 		if (message.type === "pv-ready") {
 			if (message.title) document.title = message.title;
-			if (scrollY) send({ type: "pv-restore", y: scrollY });
+			if (place.y) send({ type: "pv-restore", y: place.y, anchor: place.anchor });
 			pins();
 			if (noting) send({ type: "pv-note-mode", on: true });
-		} else if (message.type === "pv-scroll") scrollY = Number(message.y) || 0;
+			// Keys go to the page (deck arrows, the page's own shortcuts) without a click first.
+			if ($("composer").hidden && $("panel").hidden) frame.focus();
+		} else if (message.type === "pv-scroll") place = { y: Number(message.y) || 0, anchor: message.anchor };
+		else if (message.type === "pv-height") {
+			const print = message.print;
+			if (print && print.heights && print.heights[0] > 0) {
+				const [w1, w2] = print.widths, [h1, h2] = print.heights;
+				const root = document.documentElement.style;
+				root.setProperty("--pv-print-a", String(h1 + 2));
+				root.setProperty("--pv-print-w", String(w1));
+				root.setProperty("--pv-print-k", String((h2 - h1) / (w2 - w1)));
+			}
+		}
 		else if (message.type === "pv-store") { try { const text = JSON.stringify(message.data); if (text.length <= 2000000) localStorage.setItem(storeKey, text); } catch {} }
-		else if (message.type === "pv-note-target") { setNoting(false); compose(message); }
+		// Only after the reader pressed "Add note": a page cannot open the note box with words of its choosing.
+		else if (message.type === "pv-note-target") { if (!noting) return; setNoting(false); compose(message); }
 		else if (message.type === "pv-note-cancel") setNoting(false);
 		else if (message.type === "pv-pin") { $("panel").hidden = false; $("notes").querySelector('[data-id="' + message.id + '"]')?.scrollIntoView({ block: "nearest" }); }
 	});
@@ -208,7 +237,34 @@ const VIEWER_JS = String.raw`
 		if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) save();
 		if (event.key === "Escape") closeComposer();
 	});
-	addEventListener("keydown", (event) => { if (event.key === "Escape") { if (noting) setNoting(false); else if (!$("composer").hidden) closeComposer(); else $("panel").hidden = true; } });
+	addEventListener("keydown", (event) => {
+		if (event.key === "Escape") { if (noting) setNoting(false); else if (!$("composer").hidden) closeComposer(); else $("panel").hidden = true; return; }
+		// Cmd/Ctrl+P prints the page itself (its own page breaks), not the viewer around it.
+		if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "p") { event.preventDefault(); send({ type: "pv-print" }); return; }
+		if (event.target instanceof HTMLElement && event.target.closest("textarea, select, input, button, a")) return;
+		if (event.metaKey || event.ctrlKey || event.altKey) return;
+		if (page.kind === "deck") {
+			if (event.key.toLowerCase() === "f") { present(); return; }
+			if (["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "PageDown", "PageUp", " ", "Home", "End"].includes(event.key)) { event.preventDefault(); send({ type: "pv-key", key: event.key }); }
+		}
+	});
+	function present() {
+		// Full screen shows the frame alone: no tool bar over the slides. Esc leaves.
+		(frame.requestFullscreen ? frame.requestFullscreen() : Promise.reject()).then(() => frame.focus(), () => say("Full screen is not available here"));
+	}
+	function setSmall(small) {
+		$("bar").classList.toggle("is-small", small);
+		$("hide").textContent = small ? "‹ pi" : "›";
+		$("hide").title = small ? "Show the page tools" : "Tuck the page tools away";
+		$("hide").setAttribute("aria-expanded", String(!small));
+	}
+	// Tucked away by default where the bar would sit on the design itself.
+	let small = page.kind === "deck" || page.kind === "mock";
+	try { const saved = localStorage.getItem("pv-bar:" + page.kind); if (saved) small = saved === "small"; } catch {}
+	setSmall(small);
+	$("hide").addEventListener("click", () => { small = !small; setSmall(small); try { localStorage.setItem("pv-bar:" + page.kind, small ? "small" : "full"); } catch {} if (small) $("panel").hidden = true; });
+	$("present").hidden = page.kind !== "deck";
+	$("present").addEventListener("click", present);
 
 	// The agent published a new version, answered a note, or deleted the page: follow it without a manual reload.
 	const events = new EventSource("/api/events?page=" + encodeURIComponent(page.id));
@@ -221,7 +277,7 @@ const VIEWER_JS = String.raw`
 		else renderVersions();
 	});
 	events.addEventListener("notes", async () => {
-		try { notes = (await api("/api/page?page=" + encodeURIComponent(page.id))).notes; renderNotes(); pins(); } catch {}
+		try { const fresh = await api("/api/page?page=" + encodeURIComponent(page.id)); notes = fresh.notes; listening = fresh.listening; renderNotes(); pins(); } catch {}
 	});
 	events.addEventListener("deleted", () => { $("status").style.color = "var(--red)"; $("status").textContent = "This page was deleted. The copy on screen is the last one loaded."; events.close(); });
 
@@ -235,8 +291,11 @@ export interface ViewerPage {
 	name: string;
 	title: string;
 	version: number;
+	kind?: string;
 	versions: { n: number; at: string; kept: boolean }[];
 	notes: unknown[];
+	/** Who a note left now would reach: the page's own session, another session in its project, or nobody. */
+	listening?: "owner" | "project" | null;
 }
 
 export function viewerCsp(nonce: string): string {
@@ -250,6 +309,7 @@ export function viewerHtml(page: ViewerPage, nonce: string): string {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(page.title)}</title>
+<link rel="icon" href="data:,">
 <style>${TOKEN_CSS}${VIEWER_CSS}</style>
 </head>
 <body>
@@ -257,7 +317,7 @@ export function viewerHtml(page: ViewerPage, nonce: string): string {
 <div id="banner" hidden><span id="banner-text"></span><button id="go-live">Show the live version</button></div>
 <section id="panel" hidden aria-label="Notes for the agent">
 <h2>Notes for the agent</h2>
-<p class="hint">A note goes to the pi session that made this page. The agent answers by changing the page or replying here.</p>
+<p class="hint">A note goes to the pi session that made this page, or to one running in the same project. If none is running it waits for the next one. The agent answers by changing the page or replying here.</p>
 <ol id="notes"></ol>
 <p id="empty" class="hint">No notes yet. Use “Add note” and click the part you mean.</p>
 <button id="whole">Note on the whole page</button>
@@ -271,8 +331,10 @@ export function viewerHtml(page: ViewerPage, nonce: string): string {
 <button id="note" aria-pressed="false">Add note</button>
 <button id="toggle">Notes<span id="count"></span></button>
 <select id="versions" aria-label="Version" hidden></select>
+<button id="present" title="Full screen (F). Esc leaves." hidden>Present</button>
 <button id="print" title="Print or save as PDF (light palette)">Print</button>
 <a href="/" title="All pages">All pages</a>
+<button id="hide" aria-expanded="true" title="Tuck the page tools away">›</button>
 </nav>
 <p id="status" role="status"></p>
 <script type="application/json" id="pv-viewer-data">${jsonForScript(page)}</script>

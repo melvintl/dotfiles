@@ -17,7 +17,7 @@
  */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -56,6 +56,10 @@ export interface CheckOptions {
 	captures?: "all" | "first" | "none";
 	/** Write baked drawings and inlined CDN scripts back into the file. Default true. */
 	finalize?: boolean;
+	/** The body source as the author wrote it, to check library URLs. */
+	source?: string;
+	/** Findings from reading the source (core.lintBody), reported with the browser's. */
+	lint?: string[];
 }
 
 type Reply = { id?: number; result?: any; error?: { message: string }; method?: string; params?: any; sessionId?: string };
@@ -76,7 +80,12 @@ async function cdnFetch(url: string, cacheDir: string): Promise<Cached> {
 	const metaFile = join(cacheDir, `${key}.json`);
 	try {
 		const meta = JSON.parse(readFileSync(metaFile, "utf8"));
-		if (pinned(url) || Date.now() - meta.at < 86_400_000) return { status: meta.status, type: meta.type, body: readFileSync(bodyFile) };
+		if (pinned(url) || Date.now() - meta.at < 86_400_000) {
+			const body = readFileSync(bodyFile);
+			// Mark it used, so the size limit drops what no page has needed for longest.
+			try { const now = new Date(); utimesSync(bodyFile, now, now); } catch {}
+			return { status: meta.status, type: meta.type, body };
+		}
 	} catch {}
 	const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(20_000) });
 	const cached: Cached = { status: response.status, type: response.headers.get("content-type") ?? "application/octet-stream", body: Buffer.from(await response.arrayBuffer()) };
@@ -85,9 +94,29 @@ async function cdnFetch(url: string, cacheDir: string): Promise<Cached> {
 			mkdirSync(cacheDir, { recursive: true });
 			writeFileSync(bodyFile, cached.body);
 			writeFileSync(metaFile, JSON.stringify({ url, status: cached.status, type: cached.type, at: Date.now() }));
+			pruneCache(cacheDir);
 		} catch {}
 	}
 	return cached;
+}
+
+const CACHE_MAX_BYTES = 64 * 1024 * 1024;
+const CACHE_MAX_AGE_MS = 90 * 86_400_000;
+/** Keep the CDN cache bounded: drop files unused for 90 days, then the least recently used over 64 MB. */
+export function pruneCache(cacheDir: string, maxBytes = CACHE_MAX_BYTES, now = Date.now()): void {
+	try {
+		const files = readdirSync(cacheDir).filter((name) => name.endsWith(".bin")).map((name) => {
+			const stat = statSync(join(cacheDir, name));
+			return { name, at: stat.mtimeMs, bytes: stat.size };
+		}).sort((a, b) => b.at - a.at);
+		let total = 0;
+		for (const file of files) {
+			total += file.bytes;
+			if (total <= maxBytes && now - file.at <= CACHE_MAX_AGE_MS) continue;
+			rmSync(join(cacheDir, file.name), { force: true });
+			rmSync(join(cacheDir, file.name.replace(/\.bin$/, ".json")), { force: true });
+		}
+	} catch {}
 }
 
 /** Remove what earlier checks left in the temp directory: profiles of killed runs and old image directories. */
@@ -125,14 +154,62 @@ export function foldFindings(findings: Finding[]): string[] {
 	});
 }
 
+const short = (url: string) => (url.length > 90 ? `${url.slice(0, 70)}…${url.slice(-16)}` : url);
+const CDN_NAMES = "cdn.jsdelivr.net, cdnjs.cloudflare.com or unpkg.com";
+
+/** What the browser says when the page's Content-Security-Policy refuses something, as one line with a fix. */
+function blockedFinding(text: string): Finding | undefined {
+	const load = /(?:Loading the|Refused to load the) (image|script|stylesheet|font|media|frame|worker)[^']*'([^']+)'/i.exec(text) ?? /(?:Framing|Refused to frame) '([^']+)'/i.exec(text);
+	const connect = /(?:Connecting to|Refused to connect to) '([^']+)'/i.exec(text) ?? /Fetch API cannot load ([^\s]+?)\.? /i.exec(text);
+	if (!/Content Security Policy|violates/i.test(text) && !connect) return undefined;
+	if (connect) return [0, "the page tries to fetch from the network", short(connect[1]), "a page cannot fetch anything; put the data inline, or attach the file with files: [{path}] and read it with pv.json(name), pv.csv(name) or pv.file(name)"];
+	if (!load) return undefined;
+	const what = load.length === 3 ? load[1].toLowerCase() : "frame";
+	const url = load.length === 3 ? load[2] : load[1];
+	const remote = /^https?:/i.test(url);
+	if (what === "script") return [0, "a script from a host that is not allowed", short(url), `scripts load only from ${CDN_NAMES}; use the library's URL on one of those (references/libraries.md) or write the code inline`];
+	if (what === "stylesheet") return [0, "a stylesheet from outside the page", short(url), "write the CSS in a <style> block; pages load no external stylesheets"];
+	if (what === "frame") return [0, "an embedded frame is blocked", short(url), "pages cannot embed other pages; link to it instead"];
+	if (remote) return [0, `a remote ${what} is blocked`, short(url), `pages load nothing from other sites; download it, attach it with files: [{path}] and use src="pv-file:<name>"`];
+	return [0, `${what === "image" ? "an image" : `a ${what}`} file is referenced but not attached`, short(url.replace(/^file:\/\/.*\//, "")), `the page cannot read files beside it; attach it with files: [{path, as}] and use src="pv-file:<name>"`];
+}
+
+/**
+ * Where an error is in the body source the author wrote (what read_ui shows), given its line in the
+ * saved file: the shell comes before the body, and a CDN script copied into the file adds lines.
+ */
+function sourceLines(text: string, page: string): string {
+	if (!/\.html:\d+/.test(text)) return text;
+	const lines = page.split("\n");
+	const main = lines.indexOf("<main>");
+	if (main < 0) return text;
+	return text.replace(/(?:at )?(?:\S*\()?file:\/\/[^\s)]*\.html:(\d+):\d+\)?/g, (_all, at: string) => {
+		const line = Number(at);
+		if (line <= main + 1) return "in the page shell";
+		let extra = 0;
+		for (let i = main + 1; i < line - 1 && i < lines.length; i++) {
+			if (!lines[i].includes("<script data-pv-src=")) continue;
+			let end = i;
+			while (end < lines.length && !lines[end].includes("</script>")) end++;
+			if (end >= line - 1) return `inside the library ${/data-pv-src="([^"]+)"/.exec(lines[i])?.[1] ?? ""}`.trim();
+			extra += end - i;
+			i = end;
+		}
+		return `at line ${line - main - 1 - extra} of the body source`;
+	}).replace(/\n\s+(?=at line|in the page shell|inside the library)/g, " ");
+}
+
 /** Runtime errors as findings. Console lines the check's own guard wrote become specific findings. */
-function runtimeFindings(errors: string[]): Finding[] {
+function runtimeFindings(errors: string[], page = ""): Finding[] {
 	const found: Finding[] = [];
+	const explained = new Set<string>();
 	for (const error of errors) {
 		const guard = /^console: pv-check:(\w+):([\s\S]*)$/.exec(error);
 		if (!guard) {
+			const blocked = blockedFinding(error);
+			if (blocked) { explained.add(blocked[2]); found.push(blocked); continue; }
 			const split = /^(JavaScript|console|browser): ([\s\S]*)$/.exec(error);
-			found.push([0, split?.[1] ?? "error", split?.[2] ?? error]);
+			found.push([0, split?.[1] ?? "error", sourceLines(split?.[2] ?? error, page)]);
 			continue;
 		}
 		const [, what, detail] = guard;
@@ -140,6 +217,18 @@ function runtimeFindings(errors: string[]): Finding[] {
 		else if (what === "navigate") found.push([0, "page navigates away on load", `to ${detail}`, "a page must stay where it is; link to the address instead of setting location"]);
 		else if (what === "open") found.push([0, "page opens a window on load", detail || "window.open()", "open links only when the reader clicks them"]);
 		else if (what === "storage") found.push([0, `page uses ${detail}`, "it throws when the page is served, because served pages are sandboxed", "use pv.store.get(key, fallback) and pv.store.set(key, value), which are kept per page"]);
+	}
+	// The browser also logs a bare "failed to load" or "Failed to fetch" for what was just explained: drop those echoes.
+	return explained.size ? found.filter(([, group, item]) => !((group === "browser" || group === "console" || group === "JavaScript") && /Failed to load resource|ERR_BLOCKED_BY_CLIENT|ERR_FILE_NOT_FOUND|Failed to fetch|net::ERR_FAILED/i.test(item))) : found;
+}
+
+/** Library URLs in the source that do not name an exact version: the page would change when the library does. */
+function floatingVersions(source: string): Finding[] {
+	const found: Finding[] = [];
+	for (const match of source.matchAll(/https:\/\/(?:cdn\.jsdelivr\.net\/(?:npm|gh)\/|unpkg\.com\/)((?:@[\w.-]+\/)?[\w.-]+)(?:@([^/"'`\s)]+))?/g)) {
+		const [url, name, version] = match;
+		if (version && /^\d+\.\d+\.\d+/.test(version)) continue;
+		found.push([3, "a library version is not exact", `${url} (${version ? `"${version}" follows new releases` : "no version"})`, `name the full version, like ${name}@1.2.3, so the page does not change or break when the library does; references/libraries.md lists tested ones`]);
 	}
 	return found;
 }
@@ -372,7 +461,7 @@ export async function checkVisual(file: string, signal?: AbortSignal, options: C
 				let settled = false;
 				while (Date.now() < until) {
 					const pendingDrawing = document.querySelector('[data-pv-graph="pending"], [data-pv-chart="pending"]');
-					const mermaid = [...document.querySelectorAll('.mermaid')].every(el => el.querySelector('svg'));
+					const mermaid = [...document.querySelectorAll('.mermaid')].every(el => el.querySelector('svg') || el.dataset.pvBaked);
 					if (document.readyState === 'complete' && !pendingDrawing && mermaid) { settled = true; break; }
 					await new Promise(resolve => setTimeout(resolve, 100));
 				}
@@ -413,12 +502,13 @@ export async function checkVisual(file: string, signal?: AbortSignal, options: C
 			await inspect(inspectGeometry, into);
 			await inspect(inspectContent, into);
 		};
+		const pageText = () => { try { return readFileSync(file, "utf8"); } catch { return ""; } };
 		const hangFinding = (): Finding => [0, "a script did not finish", `it was still running after ${PAGE_BUDGET_MS / 1000}s and was stopped (an endless loop or a blocking call)`, "the page below is what had rendered before it; remove the loop or yield with a timer"];
 
 		// 1. Online at 1280px: what does the page draw, and with what?
 		const first = await load(1280, "dark", "online");
 		result.kind = first.kind;
-		const online: Finding[] = [...runtimeFindings([...errors])];
+		const online: Finding[] = [...runtimeFindings([...errors], pageText())];
 		if (hung) online.unshift(hangFinding());
 		await inspectAll(online);
 		const baked: Baked = { graphs: {}, mermaid: {} };
@@ -470,7 +560,7 @@ export async function checkVisual(file: string, signal?: AbortSignal, options: C
 
 		// 3. The finished file with the network cut, 1280px, dark: this is the report.
 		const last = await load(1280, "dark", "offline", quick);
-		let final: Finding[] = [...runtimeFindings([...errors].filter((error) => !/ERR_INTERNET_DISCONNECTED|Failed to load resource|Failed to fetch dynamically imported module|Importing a module script failed/i.test(error)))];
+		let final: Finding[] = [...runtimeFindings([...errors].filter((error) => !/ERR_INTERNET_DISCONNECTED|Failed to load resource|Failed to fetch dynamically imported module|Importing a module script failed/i.test(error)), pageText())];
 		if (hung) final.unshift(hangFinding());
 		await inspectAll(final);
 		const offlineOnly = blocked.size > 0 && foldFindings(final).some((line) => !foldFindings(online).includes(line));
@@ -483,7 +573,7 @@ export async function checkVisual(file: string, signal?: AbortSignal, options: C
 			// The page cannot draw without the network. Report on it as it looks online, and say what it needs.
 			const again = await load(1280, "dark", "online", quick);
 			height = again.height;
-			final = [...runtimeFindings([...errors])];
+			final = [...runtimeFindings([...errors], pageText())];
 			if (hung) final.unshift(hangFinding());
 			await inspectAll(final);
 		}
@@ -491,6 +581,8 @@ export async function checkVisual(file: string, signal?: AbortSignal, options: C
 		findings.push(...final.filter(([rank]) => rank < 5));
 		noteFindings.push(...final.filter(([rank]) => rank >= 5).map(([rank, group, item, advice]): Finding => [rank, `${group} at 1280px`, item, advice]));
 		for (const failure of cdnFailed) findings.push([0, "a CDN file could not be loaded", failure, "check the package name, version and path against references/libraries.md"]);
+		for (const line of options.lint ?? []) findings.push([2, line, ""]);
+		findings.push(...floatingVersions(options.source ?? ""));
 
 		// Small-laptop and light-palette findings the 1280px report does not already have.
 		const have = new Set(final.map(([, group, item]) => `${group}|${item}`));
@@ -500,26 +592,35 @@ export async function checkVisual(file: string, signal?: AbortSignal, options: C
 			noteFindings.push(group === "low contrast text" ? [rank, "low contrast in the light/print palette", item, "this colour was chosen for the dark page; use the tokens (var(--fg), var(--soft), …), which change with the palette"] : [rank, group === "scrolls sideways" ? "scrolls sideways at 1024px" : `at 1024px: ${group}`, item, advice]);
 		}
 
-		// 4. Images.
+		// 4. Images. The thumbnail for the index is taken whatever images were asked for.
+		const thumb = await send("Page.captureScreenshot", { format: "png", clip: { x: 0, y: 0, width: 1280, height: 800, scale: 0.3 } }, session, 10_000).catch(() => undefined);
+		if (thumb) {
+			result.thumb = join(artifacts!, "thumb.png");
+			writeFileSync(result.thumb, Buffer.from(thumb.data, "base64"));
+		}
 		if (wantImages !== "none") {
-			const thumb = await send("Page.captureScreenshot", { format: "png", clip: { x: 0, y: 0, width: 1280, height: 800, scale: 0.3 } }, session, 10_000).catch(() => undefined);
-			if (thumb) {
-				result.thumb = join(artifacts!, "thumb.png");
-				writeFileSync(result.thumb, Buffer.from(thumb.data, "base64"));
-			}
 			await capture("1280-first-screen", "the first screen at 1280px, as the reader sees it on opening");
 			if (wantImages === "all") {
 				const SLICE = 1700;
-				const pageSlices = height > 950 ? Math.min(4, Math.ceil(height / SLICE)) : 0;
+				// Where the content ends, not the page's bottom padding: the last slice is never an empty strip,
+				// and a short remainder joins the slice before it.
+				let bottom = height;
+				try { bottom = Math.min(height, Math.max(900, Number(await evaluate(`(() => { let b = 0; for (const el of document.querySelectorAll("main *, header.pv")) { const r = el.getBoundingClientRect(); if (r.width && r.height) b = Math.max(b, r.bottom + scrollY); } return Math.ceil(b) + 24; })()`)) || height)); } catch {}
+				const covered = Math.min(bottom, 4 * SLICE);
+				const pageSlices = bottom > 950 ? Math.max(1, Math.ceil((covered - 320) / SLICE)) : 0;
 				for (let part = 0; part < pageSlices; part++) {
-					await capture(`1280-page-${part + 1}`, `the whole page as the reader sees it, part ${part + 1} of ${pageSlices} (60% scale)`, { x: 0, y: part * SLICE, width: 1280, height: Math.min(SLICE, height - part * SLICE), scale: 0.6 });
+					const top = part * SLICE;
+					await capture(`1280-page-${part + 1}`, `the whole page as the reader sees it, part ${part + 1} of ${pageSlices} (60% scale)`, { x: 0, y: top, width: 1280, height: part === pageSlices - 1 ? covered - top : SLICE, scale: 0.6 });
 				}
 				if (height > 4 * SLICE) notes.push(`the page is ${height}px tall; the images cover its first ${4 * SLICE}px, so look at the rest in a browser before relying on it`);
 				if (first.kind === "explainer") {
 					let figuresHeight = 0;
 					try { figuresHeight = Math.min((await evaluate(hideProse)) as number, 3 * 1400); } catch {}
-					for (let y = 0, part = 1; y < figuresHeight; y += 1400, part++) {
-						await capture(`1280-figures-only-${part}`, `figures only, part ${part}: every paragraph, list and card outside the figures is hidden`, { x: 0, y, width: 1280, height: Math.min(1400, figuresHeight - y), scale: 1 });
+					for (let y = 0, part = 1; y < figuresHeight; part++) {
+						// A remainder under 300px joins this slice.
+						const tall = figuresHeight - y <= 1700 ? figuresHeight - y : 1400;
+						await capture(`1280-figures-only-${part}`, `figures only, part ${part}: every paragraph, list and card outside the figures is hidden`, { x: 0, y, width: 1280, height: tall, scale: 1 });
+						y += tall;
 					}
 				}
 				await smallShot?.();
@@ -593,7 +694,10 @@ export function checkMessage(check: VisualCheck): string {
 	if (check.selfContained) lines.push("Self-contained: the saved file drew everything with the network cut.");
 	if (check.captions.length) {
 		lines.push(`Images: ${check.captions.map((caption, i) => `(${i + 1}) ${caption}`).join("; ")}.`);
-		lines.push(CLOSING[kind] ?? CLOSING.app);
-	}
+		// Advice about images only when those images were sent.
+		const figures = check.captions.some((caption) => caption.startsWith("figures only"));
+		if (kind !== "explainer" || figures) lines.push(CLOSING[kind] ?? CLOSING.app);
+		else lines.push("Only the first screen was returned; captures: \"all\" adds the whole page and the figures alone.");
+	} else if (check.status === "checked") lines.push("No images were asked for; the check ran on the whole page.");
 	return lines.join("\n");
 }

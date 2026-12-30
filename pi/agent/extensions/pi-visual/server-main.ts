@@ -2,7 +2,8 @@
  * The detached pi-visual server: `node server-main.ts` with PI_VISUAL_DIR and
  * PI_VISUAL_PORT set. Started by ensureServer() in server.ts; pi sessions come
  * and go, this keeps the links working. It exits on SIGTERM, when a session with
- * newer code replaces it, or after PI_VISUAL_IDLE_HOURS (72) without a request.
+ * newer code replaces it, or after PI_VISUAL_IDLE_HOURS without a request when that
+ * is set (by default it stays: a link opened next week should still work).
  */
 
 import { serve } from "./server.ts";
@@ -13,7 +14,7 @@ if (!dir || !Number.isInteger(port) || port <= 0) {
 	console.error("pi-visual server: set PI_VISUAL_DIR and PI_VISUAL_PORT");
 	process.exit(2);
 }
-const idleHours = Number(process.env.PI_VISUAL_IDLE_HOURS ?? 72);
+const idleHours = Number(process.env.PI_VISUAL_IDLE_HOURS ?? 0);
 const hosts = (process.env.PI_VISUAL_HOSTS ?? "").split(",").filter(Boolean);
 
 try {

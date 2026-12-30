@@ -26,10 +26,11 @@
  *   PI_VISUAL_CHECK   "0" turns the browser check off
  *   PI_VISUAL_DAEMON  "0" serves from the pi session instead of a detached process
  *
- * Commands: /visuals, /visuals open [words], /visuals rm <words>, /visuals stop.
+ * Commands: /visuals, /visuals open [words], /visuals rm <words>, /visuals restore [words], /visuals stop.
  */
 
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -37,8 +38,8 @@ import { fileURLToPath } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
-	KINDS, deleteVisual, describeNote, editVisual, ensureIndex, findVisuals, listVisuals, readNotes, readVisual, recordCheck, refuseSecretPath, resolvePage, saveVisual, updateNotes,
-	type Kind, type Origin, type PageMeta, type SavedVisual,
+	KINDS, claimNotes, deleteVisual, describeNote, editVisual, ensureIndex, findVisuals, forgetSession, lintBody, listTrash, listVisuals, restoreDeleted, restoreVisual, touchSession, readNotes, readVisual, recordCheck, refuseSecretPath, resolvePage, saveVisual, updateNotes,
+	type ClaimedNote, type Kind, type Origin, type PageMeta, type SavedVisual,
 } from "./core.ts";
 import { checkMessage, checkVisual, type VisualCheck } from "./check.ts";
 import { ensureServer, stopServer } from "./server.ts";
@@ -113,6 +114,9 @@ export default function (pi: ExtensionAPI) {
 	/** Pages this session published, so their notes come back here even when the session id is unknown. */
 	const published = new Set<string>();
 	let sessionId: string | undefined;
+	let project: string | undefined;
+	/** This running instance, for "who is listening": a resumed session keeps its id and gets a new key. */
+	const sessionKey = randomUUID();
 	let watcher: ReturnType<typeof setInterval> | undefined;
 
 	const originOf = (ctx: { cwd?: string; sessionManager?: { getSessionId?: () => string } } | undefined): Origin => {
@@ -123,7 +127,7 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	/** Check the saved page in the browser, record the result, and build what the model reads. */
-	async function finish(saved: SavedVisual, captures: "all" | "first" | "none" | undefined, signal: AbortSignal | undefined, onUpdate: ((update: { content: { type: "text"; text: string }[] }) => void) | undefined) {
+	async function finish(saved: SavedVisual, body: string, captures: "all" | "first" | "none" | undefined, signal: AbortSignal | undefined, onUpdate: ((update: { content: { type: "text"; text: string }[] }) => void) | undefined) {
 		published.add(saved.id);
 		let serverNote = "";
 		try {
@@ -137,7 +141,7 @@ export default function (pi: ExtensionAPI) {
 		onUpdate?.({ content: [text(`${what}: ${url}\nChecking it in the browser…`)] });
 		const outDir = join(DIR, "_pv", saved.id, "captures");
 		rmSync(outDir, { recursive: true, force: true });
-		const check: VisualCheck = await checkVisual(saved.file, signal, { outDir, captures });
+		const check: VisualCheck = await checkVisual(saved.file, signal, { outDir, captures, source: body, lint: lintBody(body) });
 		let thumb: Uint8Array | undefined;
 		try { if (check.thumb) thumb = readFileSync(check.thumb); } catch {}
 		recordCheck(DIR, saved.id, { status: check.status, issues: check.issues.length, selfContained: check.selfContained, network: check.network }, thumb);
@@ -161,14 +165,15 @@ export default function (pi: ExtensionAPI) {
 	const kindParam = Type.Optional(Type.Union(KINDS.map((kind) => Type.Literal(kind)), {
 		description: "What sort of page: explainer (default: a diagram-led answer), document (report or write-up, prose allowed), dashboard (numbers and charts, dense), deck (slides), app (a small tool the reader operates), mock (a design mock: no page header, full bleed). Sets the layout and which check rules apply.",
 	}));
-	const capturesParam = Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("first"), Type.Literal("none")], {
-		description: "Which check images to return: all (default), first (first screen only: enough for a small follow-up edit) or none.",
+	const capturesParam = (fallback: string) => Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("first"), Type.Literal("none")], {
+		description: `Which check images to return: all (the first screen, the whole page in slices, and for an explainer its figures alone), first (the first screen only) or none. Default: ${fallback}. The check itself always runs.`,
 	}));
+	const removeFilesParam = Type.Optional(Type.Array(Type.String(), { description: "Names of attached files to drop from this version on." }));
 	const filesParam = Type.Optional(Type.Array(Type.Object({
 		path: Type.String({ description: "File on disk, absolute or relative to the working directory." }),
 		as: Type.Optional(Type.String({ description: "Name the page uses for it. Defaults to the file name." })),
 	}), {
-		description: "Files to carry inside the page, read from disk so you do not type their contents: data (csv, json, txt, md) read in a script with pv.csv(name), pv.json(name) or pv.file(name); images, fonts and media referenced as src=\"pv-file:<name>\". They stay attached to later versions.",
+		description: "Files to carry inside the page, read from disk so you do not type their contents: data (csv, json, txt, md) read in a script with pv.csv(name), pv.json(name) or pv.file(name); images, fonts and media referenced as src=\"pv-file:<name>\". They stay attached to later versions until replaced (same name) or dropped with remove_files.",
 	}));
 
 	pi.registerTool({
@@ -189,18 +194,26 @@ export default function (pi: ExtensionAPI) {
 			"When a message says the reader left notes on a page, address them on that page (edit_ui), then call feedback_ui with resolve so the reader sees they were handled.",
 		],
 		parameters: Type.Object({
-			title: Type.String({ description: "Short page title, 2-6 words." }),
-			html: Type.Optional(Type.String({ description: "Body markup: elements plus inline <style>/<script>. No <html>, <head> or <body>. Give this or `file`." })),
+			title: Type.Optional(Type.String({ description: "Short page title, 2-6 words. Required for a new page; on a republish omit it to keep the page's title." })),
+			html: Type.Optional(Type.String({ description: "Body markup: elements plus inline <style>/<script>. No <html>, <head> or <body>. Give this, `file` or `restore_version`." })),
 			file: Type.Optional(Type.String({ description: "Path of a file holding the body markup, instead of `html`: for a body you wrote to disk or generated with a script." })),
 			summary: Type.Optional(Type.String({ maxLength: 240, description: "One plain-text sentence saying what the page shows, for the index and list_ui. At most 240 characters." })),
 			kind: kindParam,
 			page: Type.Optional(Type.String({ description: "Republish to this existing page (its id) instead of creating a new one. Needs base_version." })),
 			base_version: Type.Optional(Type.Integer({ description: "With `page`: the version your new content is based on. The publish is refused if the page has moved on." })),
 			files: filesParam,
-			captures: capturesParam,
+			remove_files: removeFilesParam,
+			restore_version: Type.Optional(Type.Integer({ description: "With `page` and `base_version`, and no html or file: publish this earlier version again (its source and the files it carried) as the page's next version." })),
+			captures: capturesParam("all"),
 		}),
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			const origin = originOf(ctx);
+			if (params.restore_version !== undefined) {
+				if (params.html !== undefined || params.file !== undefined) throw new Error("restore_version publishes an earlier version as it was; leave out html and file (edit it afterwards with edit_ui)");
+				if (!params.page || params.base_version === undefined) throw new Error("restore_version needs page and base_version");
+				const restored = restoreVisual(DIR, { page: params.page, baseVersion: params.base_version, version: params.restore_version, origin });
+				return finish(restored, readVisual(DIR, restored.id).body, params.captures, signal, onUpdate as never);
+			}
 			let html = params.html;
 			if (params.file !== undefined) {
 				if (html !== undefined) throw new Error("give html or file, not both");
@@ -214,8 +227,9 @@ export default function (pi: ExtensionAPI) {
 				}
 			}
 			if (html === undefined) throw new Error("give the page body in html, or the path of a file that holds it in file");
-			const saved = saveVisual(DIR, { title: params.title, summary: params.summary, html, kind: params.kind as Kind | undefined, page: params.page, baseVersion: params.base_version, files: params.files, origin });
-			return finish(saved, params.captures, signal, onUpdate as never);
+			if (!params.page && !params.title?.trim()) throw new Error("a new page needs a title (2-6 words)");
+			const saved = saveVisual(DIR, { title: params.title, summary: params.summary, html, kind: params.kind as Kind | undefined, page: params.page, baseVersion: params.base_version, files: params.files, removeFiles: params.remove_files, origin });
+			return finish(saved, html, params.captures, signal, onUpdate as never);
 		},
 	});
 
@@ -227,7 +241,7 @@ export default function (pi: ExtensionAPI) {
 			"Use this instead of render_ui for any change smaller than a rewrite: you send only the changed text. " +
 			"Each old_text must occur exactly once in the source as it stands when that edit is applied; if any edit cannot be applied, nothing is published. " +
 			"base_version must be the page's current version (from your last render_ui/edit_ui result or read_ui); if someone else has published since, the call is refused and names the live version. " +
-			"Returns the same browser-check report and images as render_ui.",
+			"Returns the same browser-check report as render_ui, with one image of the first screen (captures: \"all\" for every image).",
 		parameters: Type.Object({
 			page: Type.String({ description: "Page id (from a render_ui result or list_ui)." }),
 			base_version: Type.Integer({ description: "The version these edits apply to: the page's current version." }),
@@ -239,11 +253,12 @@ export default function (pi: ExtensionAPI) {
 			summary: Type.Optional(Type.String({ maxLength: 240, description: "New one-sentence summary." })),
 			kind: kindParam,
 			files: filesParam,
-			captures: capturesParam,
+			remove_files: removeFilesParam,
+			captures: capturesParam("first"),
 		}),
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
-			const saved = editVisual(DIR, { page: params.page, baseVersion: params.base_version, edits: params.edits, title: params.title, summary: params.summary, kind: params.kind as Kind | undefined, files: params.files, origin: originOf(ctx) });
-			return finish(saved, params.captures, signal, onUpdate as never);
+			const saved = editVisual(DIR, { page: params.page, baseVersion: params.base_version, edits: params.edits, title: params.title, summary: params.summary, kind: params.kind as Kind | undefined, files: params.files, removeFiles: params.remove_files, origin: originOf(ctx) });
+			return finish(saved, readVisual(DIR, saved.id).body, params.captures ?? "first", signal, onUpdate as never);
 		},
 	});
 
@@ -252,28 +267,41 @@ export default function (pi: ExtensionAPI) {
 		label: "Read UI",
 		description:
 			"Read a published page back: its title, kind, current version, version history, attached files, last check result, open reader notes, and the body source exactly as edit_ui will match it. " +
-			"Use it before changing a page whose source is no longer in your context, or one made in another session. `version` reads an older version's source.",
+			"Use it before changing a page whose source is no longer in your context, or one made in another session. `version` reads an older version's source. One result holds at most 60,000 characters of source and says how to continue.",
 		parameters: Type.Object({
 			page: Type.String({ description: "Page id, URL, file name, or a distinctive part of the title." }),
 			version: Type.Optional(Type.Integer({ description: "Version to read. Defaults to the current one." })),
 			offset: Type.Optional(Type.Integer({ description: "First line of the source to return, from 1. For sources too long for one result." })),
 			limit: Type.Optional(Type.Integer({ description: "Most lines to return." })),
+			column: Type.Optional(Type.Integer({ description: "With offset: first character of that line to return, from 1. For a single line too long for one result; the result says when to use it." })),
 		}),
 		async execute(_toolCallId, params) {
 			const { meta, version, body } = readVisual(DIR, params.page, params.version);
+			// The whole result stays within MAX_READ_CHARS: the source gets what the header and footer leave.
+			const ROOM = MAX_READ_CHARS - 1500;
+			// At most ROOM of source per call. Whole lines where they fit; a line longer than that
+			// (inline data on one line) is returned in pieces by column, so no call can flood the context.
 			const lines = body.split("\n");
-			const from = Math.max(1, params.offset ?? 1);
-			let part = lines.slice(from - 1, params.limit ? from - 1 + params.limit : undefined);
-			let shown = part.join("\n");
+			const from = Math.min(Math.max(1, params.offset ?? 1), Math.max(1, lines.length));
+			const column = Math.max(1, params.column ?? 1);
+			const wantedLines = Math.max(1, params.limit ?? lines.length);
+			const part: string[] = [];
+			let size = 0;
 			let more = "";
-			if (shown.length > MAX_READ_CHARS) {
-				let size = 0;
-				const fit = part.findIndex((line) => (size += line.length + 1) > MAX_READ_CHARS);
-				part = part.slice(0, Math.max(1, fit));
-				shown = part.join("\n");
+			for (let i = from - 1; i < lines.length && part.length < wantedLines; i++) {
+				const line = i === from - 1 && column > 1 ? lines[i].slice(column - 1) : lines[i];
+				if (size + line.length + 1 <= ROOM) { part.push(line); size += line.length + 1; continue; }
+				if (part.length) break;
+				// The first line asked for does not fit: give its next piece and say where it continues.
+				const start = i === from - 1 ? column : 1;
+				part.push(line.slice(0, ROOM));
+				const next = start + ROOM;
+				more = `\nSource line ${i + 1} is ${lines[i].length} characters long; this is characters ${start}-${next - 1} of it. Continue with offset: ${i + 1}, column: ${next}. edit_ui needs only a short unique old_text, not the whole line. Data this large is better attached with files than written inline.`;
+				break;
 			}
+			const shown = part.join("\n");
 			const last = from - 1 + part.length;
-			if (from > 1 || last < lines.length) more = `\nSource lines ${from}-${last} of ${lines.length}${last < lines.length ? `; continue with offset: ${last + 1}` : ""}.`;
+			if (!more && (from > 1 || column > 1 || last < lines.length)) more = `\nSource lines ${from}-${last} of ${lines.length}${column > 1 ? ` (line ${from} from character ${column})` : ""}${last < lines.length ? `; continue with offset: ${last + 1}` : ""}.`;
 			const head = [
 				`Page ${meta.id}: "${meta.title}" · ${meta.kind} · current version ${meta.version}${version !== meta.version ? ` (showing version ${version})` : ""}`,
 				`URL: ${viewerUrl(meta.id)}`,
@@ -294,7 +322,7 @@ export default function (pi: ExtensionAPI) {
 		name: "list_ui",
 		label: "List UI",
 		description:
-			"Find published pages, newest first: id, title, version, kind, age, project, open reader notes and check state. " +
+			"Find published pages: id, title, version, kind, age, project, open reader notes and check state. Without a query, newest first; with one, the best title match first. " +
 			"Use it to find a page to update instead of publishing a duplicate, or when the user refers to an earlier page. `query` matches words in the title, summary, project, kind or id.",
 		parameters: Type.Object({
 			query: Type.Optional(Type.String({ description: "Words that must all appear in the title, summary, project, kind or id." })),
@@ -309,7 +337,7 @@ export default function (pi: ExtensionAPI) {
 			const limit = Math.max(1, params.limit ?? 20);
 			if (!found.length) return { content: [text(`No pages match${params.query ? ` "${params.query}"` : ""}. ${listVisuals(DIR).length} page(s) exist in total.`)], details: { count: 0 } };
 			return {
-				content: [text(`${found.length} page${found.length === 1 ? "" : "s"}${found.length > limit ? `, showing the ${limit} most recent` : ""} (index: ${BASE_URL}/):\n${found.slice(0, limit).map(pageLine).join("\n")}`)],
+				content: [text(`${found.length} page${found.length === 1 ? "" : "s"}${found.length > limit ? `, showing the ${params.query ? `${limit} best matches` : `${limit} most recent`}` : ""} (index: ${BASE_URL}/):\n${found.slice(0, limit).map(pageLine).join("\n")}`)],
 				details: { count: found.length },
 			};
 		},
@@ -319,11 +347,16 @@ export default function (pi: ExtensionAPI) {
 		name: "delete_ui",
 		label: "Delete UI",
 		description: "Delete a published page: it leaves the index and its URL stops working. The page and its versions move to a trash folder kept for 30 days. Only when the user asks for a page to be removed.",
-		parameters: Type.Object({ page: Type.String({ description: "Page id." }) }),
+		parameters: Type.Object({ page: Type.String({ description: "The page's id or URL, exactly (list_ui shows ids). Words from a title are not accepted here." }) }),
 		async execute(_toolCallId, params) {
-			const gone = deleteVisual(DIR, params.page);
+			const id = resolvePage(DIR, params.page);
+			const asked = params.page.trim().replace(/[?#].*$/, "").replace(/\/+$/, "").split("/").pop()!.replace(/\.html$/i, "");
+			let named = asked;
+			try { named = decodeURIComponent(asked); } catch {}
+			if (named !== id) throw new Error(`delete_ui needs the exact page id; "${params.page}" would match ${id}. Pass page: "${id}" if that is the page to delete.`);
+			const gone = deleteVisual(DIR, id);
 			published.delete(gone.id);
-			return { content: [text(`Deleted "${gone.title}" (${gone.id}). Recoverable for 30 days from ${gone.trash}`)], details: gone };
+			return { content: [text(`Deleted "${gone.title}" (${gone.id}). The user can bring it back within 30 days with /visuals restore ${gone.id}`)], details: gone };
 		},
 	});
 
@@ -332,9 +365,10 @@ export default function (pi: ExtensionAPI) {
 		label: "Feedback UI",
 		description:
 			"Read the notes the reader left on a page in the browser (each says what they pointed at and what they want), and mark notes resolved once handled. " +
-			"Without `page` it lists open notes on every page this session made. With `resolve`, each listed note is marked resolved and your short reply is shown to the reader next to it.",
+			"Without `page` it lists open notes on every page this session made and on the other pages of this project (notes left on pages from earlier sessions are yours to handle too); `all` widens that to every project. With `resolve`, each listed note is marked resolved and your short reply is shown to the reader next to it.",
 		parameters: Type.Object({
-			page: Type.Optional(Type.String({ description: "Page id. Omit to see open notes across this session's pages." })),
+			page: Type.Optional(Type.String({ description: "Page id. Omit to see open notes across this session's pages and this project's other pages." })),
+			all: Type.Optional(Type.Boolean({ description: "Without `page`: open notes on every page, whatever project it was made in." })),
 			resolve: Type.Optional(Type.Array(Type.Object({
 				id: Type.String({ description: "Note id, like n1." }),
 				reply: Type.Optional(Type.String({ description: "One line for the reader: what you changed, or why not." })),
@@ -348,66 +382,86 @@ export default function (pi: ExtensionAPI) {
 				const open = notes.filter((note) => note.status === "open");
 				return { content: [text(`Resolved ${params.resolve.map((item) => item.id).join(", ")} on ${id}. ${open.length} note${open.length === 1 ? "" : "s"} still open${open.length ? `: ${open.map((note) => note.id).join(", ")}` : ""}.`)], details: { id, open: open.length } };
 			}
-			const session = originOf(ctx).session;
-			const pages = params.page
-				? listVisuals(DIR).filter((page) => page.id === resolvePage(DIR, params.page!))
-				: listVisuals(DIR).filter((page) => page.notes?.open && (published.has(page.id) || (session && page.session === session)));
-			const out: string[] = [];
-			for (const page of pages) {
-				const notes = readNotes(DIR, page.id);
-				const shown = params.page ? notes : notes.filter((note) => note.status === "open");
-				for (const note of shown) out.push(`${note.status === "open" ? "open" : "resolved"} ${describeNote(page, note)}${note.reply ? `\n    your reply: ${note.reply}` : ""}`);
+			const origin = originOf(ctx);
+			const own = (page: PageMeta) => published.has(page.id) || Boolean(origin.session && page.session === origin.session);
+			if (params.page) {
+				const id = resolvePage(DIR, params.page);
+				const page = listVisuals(DIR).find((item) => item.id === id)!;
+				const notes = readNotes(DIR, id);
+				const lines = notes.map((note) => `${note.status === "open" ? "open" : "resolved"} ${describeNote(page, note)}${note.reply ? `\n    your reply: ${note.reply}` : ""}`);
+				return { content: [text(lines.length ? `${lines.join("\n")}\nAddress open notes on the page with edit_ui, then call feedback_ui with page and resolve.` : "No notes on this page.")], details: { count: lines.length } };
 			}
+			const withNotes = listVisuals(DIR).filter((page) => page.notes?.open);
+			const groups: [string, PageMeta[]][] = [
+				["On pages this session made", withNotes.filter(own)],
+				[`On other pages of this project (${origin.project}), made by earlier sessions`, withNotes.filter((page) => !own(page) && page.project === origin.project)],
+				["On pages of other projects", params.all ? withNotes.filter((page) => !own(page) && page.project !== origin.project) : []],
+			];
+			const out: string[] = [];
+			let count = 0;
+			for (const [label, pages] of groups) {
+				const lines = pages.flatMap((page) => readNotes(DIR, page.id).filter((note) => note.status === "open").map((note) => `open ${describeNote(page, note)}`));
+				if (!lines.length) continue;
+				count += lines.length;
+				out.push(`${label}:`, ...lines);
+			}
+			const elsewhere = params.all ? 0 : withNotes.filter((page) => !own(page) && page.project !== origin.project).length;
+			const hint = elsewhere ? ` ${elsewhere} page${elsewhere === 1 ? "" : "s"} of other projects ha${elsewhere === 1 ? "s" : "ve"} open notes (all: true shows them).` : "";
 			return {
-				content: [text(out.length ? `${out.join("\n")}\nAddress open notes on their page with edit_ui, then call feedback_ui with page and resolve.` : params.page ? "No notes on this page." : "No open notes on this session's pages.")],
-				details: { count: out.length },
+				content: [text(count ? `${out.join("\n")}\nAddress each on its page with edit_ui (read_ui returns the source), then call feedback_ui with page and resolve.${hint}` : `No open notes on this session's pages or this project's other pages.${hint}`)],
+				details: { count },
 			};
 		},
 	});
 
 	pi.on("resources_discover", async () => ({ skillPaths: [join(HERE, "skills")] }));
 
-	// Notes the reader leaves in the viewer are appended to _pv/notes.log by the server. Each session watches
-	// the log and takes the notes for pages it made, so feedback arrives without the user copying anything.
+	// Notes the reader leaves in the viewer are stored with the page, and the server appends a line to
+	// _pv/notes.log. Each session says it is running (touchSession) and takes the notes meant for it
+	// (claimNotes): those on pages it made, and those on other pages of its project whose own session has
+	// ended. A note left while no session runs waits, and is handed to the next session that starts there.
+	const deliver = (startOfSession: boolean) => {
+		let claimed: ClaimedNote[] = [];
+		try { claimed = claimNotes(DIR, { key: sessionKey, session: sessionId, project, owns: (page) => published.has(page.id) }); } catch { return; }
+		if (!claimed.length) return;
+		const own = claimed.every((item) => item.via === "owner");
+		const count = claimed.length === 1 ? "a note" : `${claimed.length} notes`;
+		const where = own ? "on a page you published" : "on a page in this project (some were made by an earlier pi session; read_ui returns their source)";
+		const content = `${startOfSession ? `While no pi session was running, the reader left ${count} ${where}` : `The reader left ${count} ${where}`}. This is the user's feedback, written in the browser:\n${claimed.map((item) => `- ${describeNote(item.page, item.note)}`).join("\n")}\nAddress it on the page (read_ui if you need the source, then edit_ui), then call feedback_ui with page and resolve.`;
+		// A note sent to a running session starts a turn. Notes that were waiting are shown at start and
+		// reach the model with the user's first prompt: nothing runs before the user has said anything.
+		pi.sendMessage({ customType: "pi-visual-note", content, display: true }, startOfSession ? { triggerTurn: false } : { triggerTurn: true, deliverAs: "followUp" });
+	};
 	pi.on("session_start", async (_event, ctx) => {
 		try { sessionId = ctx.sessionManager.getSessionId(); } catch {}
+		project = projectOf(ctx.cwd ?? process.cwd());
 		server().catch(() => {});
+		const beat = () => { try { touchSession(DIR, { key: sessionKey, session: sessionId, project }); } catch {} };
+		beat();
+		deliver(true);
 		const log = join(DIR, "_pv", "notes.log");
 		const sizeOf = () => { try { return statSync(log).size; } catch { return 0; } };
-		let offset = sizeOf();
+		let seen = sizeOf();
+		let ticks = 0;
 		clearInterval(watcher);
 		watcher = setInterval(() => {
+			ticks++;
+			if (ticks % 4 === 0) beat();
 			const size = sizeOf();
-			if (size < offset) offset = 0;
-			if (size === offset) return;
-			let added = "";
-			try { added = readFileSync(log, "utf8").slice(offset); } catch { return; }
-			// Only whole lines: a line still being written is picked up on the next tick.
-			const whole = added.slice(0, added.lastIndexOf("\n") + 1);
-			offset += Buffer.byteLength(whole);
-			const mine: string[] = [];
-			for (const line of whole.split("\n").filter(Boolean)) {
-				try {
-					const entry = JSON.parse(line) as { page: string; id: string };
-					const page = listVisuals(DIR).find((item) => item.id === entry.page);
-					if (!page || !(published.has(page.id) || (sessionId && page.session === sessionId))) continue;
-					const note = readNotes(DIR, page.id).find((item) => item.id === entry.id && item.status === "open");
-					if (note) mine.push(describeNote(page, note));
-				} catch {}
-			}
-			if (!mine.length) return;
-			pi.sendMessage({
-				customType: "pi-visual-note",
-				content: `The reader left ${mine.length === 1 ? "a note" : `${mine.length} notes`} on a page you published. This is the user's feedback, written in the browser:\n${mine.map((item) => `- ${item}`).join("\n")}\nAddress it on the page (read_ui if you need the source, then edit_ui), then call feedback_ui with page and resolve.`,
-				display: true,
-			}, { triggerTurn: true, deliverAs: "followUp" });
+			// A new line in the log, or every 12 s in case a page's own session has ended since.
+			if (size === seen && ticks % 8 !== 0) return;
+			seen = size;
+			deliver(false);
 		}, 1500);
 		watcher.unref();
 	});
-	pi.on("session_shutdown", async () => { clearInterval(watcher); });
+	pi.on("session_shutdown", async () => {
+		clearInterval(watcher);
+		try { forgetSession(DIR, sessionKey); } catch {}
+	});
 
 	pi.registerCommand("visuals", {
-		description: "List this session's pages and the index URL. 'open [words]' opens a page in the browser, 'rm <words>' deletes one, 'stop' stops the page server.",
+		description: "List this session's pages and the index URL. 'open [words]' opens a page in the browser, 'rm <words>' deletes one, 'restore [words]' lists deleted pages or brings one back, 'stop' stops the page server.",
 		handler: async (args, ctx) => {
 			const [verb = "", ...rest] = String(args ?? "").trim().split(/\s+/);
 			const words = rest.join(" ");
@@ -435,13 +489,21 @@ export default function (pi: ExtensionAPI) {
 				if (verb === "rm") {
 					if (!words) return ctx.ui.notify("Usage: /visuals rm <page id or words from its title>", "error");
 					const gone = deleteVisual(DIR, words);
-					return ctx.ui.notify(`Deleted "${gone.title}". Recoverable for 30 days from ${gone.trash}`, "info");
+					return ctx.ui.notify(`Deleted "${gone.title}". /visuals restore ${gone.id} brings it back (kept 30 days)`, "info");
+				}
+				if (verb === "restore") {
+					if (!words) {
+						const trash = listTrash(DIR);
+						return ctx.ui.notify(trash.length ? [`Deleted pages (kept 30 days). /visuals restore <id or words>:`, ...trash.slice(0, 12).map((item) => `  ${item.id}  "${item.title}"  deleted ${ago(item.deleted)}`)].join("\n") : "The trash is empty", "info");
+					}
+					const back = restoreDeleted(DIR, words);
+					return ctx.ui.notify(`Restored "${back.title}": ${viewerUrl(back.id)}`, "info");
 				}
 			} catch (error) {
 				return ctx.ui.notify((error as Error).message, "error");
 			}
 			const rows = mine.slice(0, 8).map((page) => `  ${page.title} (v${page.version}${page.notes?.open ? `, ${page.notes.open} open note${page.notes.open === 1 ? "" : "s"}` : ""}) ${viewerUrl(page.id)}`);
-			ctx.ui.notify([`All pages: ${BASE_URL}/ · files in ${DIR}`, mine.length ? `This session's pages${mine.length > 8 ? ` (8 of ${mine.length})` : ""}:` : "This session has not published a page yet.", ...rows, "/visuals open [words] · /visuals rm <words> · /visuals stop"].join("\n"), "info");
+			ctx.ui.notify([`All pages: ${BASE_URL}/ · files in ${DIR}`, mine.length ? `This session's pages${mine.length > 8 ? ` (8 of ${mine.length})` : ""}:` : "This session has not published a page yet.", ...rows, "/visuals open [words] · /visuals rm <words> · /visuals restore [words] · /visuals stop"].join("\n"), "info");
 		},
 	});
 }

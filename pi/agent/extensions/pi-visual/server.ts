@@ -28,7 +28,7 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addNote, deleteVisual, listVisuals, pinVisual, readNotes, resolveRequest, updateNotes, versionFile } from "./core.ts";
+import { addNote, deleteVisual, listener, listVisuals, pinVisual, readNotes, readVersion, resolveRequest, updateNotes, versionFile } from "./core.ts";
 import { viewerCsp, viewerHtml } from "./viewer.ts";
 
 const HOST = "127.0.0.1";
@@ -41,13 +41,16 @@ const PAGE_ID = /^\d{4}-\d{2}-\d{2}-\d{4}-[^/\\]+$/;
 const PAGE_SANDBOX = "sandbox allow-scripts allow-popups allow-modals allow-downloads allow-forms allow-top-navigation-by-user-activation";
 
 /** Changes whenever the served code changes, so a session with newer code replaces an older daemon. */
+const CODE_FILES = ["server.ts", "viewer.ts", "core.ts", "shell.ts", "components.ts", "runtime.js", "graph.js", "chart.js"];
 export const SERVER_VERSION = (() => {
 	const hash = createHash("sha256");
-	for (const name of ["server.ts", "viewer.ts", "core.ts", "shell.ts", "runtime.js"]) {
+	for (const name of CODE_FILES) {
 		try { hash.update(readFileSync(join(HERE, name))); } catch {}
 	}
 	return hash.digest("hex").slice(0, 12);
 })();
+/** When this code was last changed on disk: of two servers with different code, the one built later is the newer. */
+export const SERVER_BUILT = Math.max(0, ...CODE_FILES.map((name) => { try { return Math.round(statSync(join(HERE, name)).mtimeMs); } catch { return 0; } }));
 
 export function dirTag(dir: string): string {
 	let real = resolve(dir);
@@ -60,6 +63,8 @@ export interface ServeOptions {
 	hosts?: string[];
 	/** True in the detached process: reported by /api/health so a newer session knows it may replace it. */
 	daemon?: boolean;
+	/** When the code was built, to compare servers; tests override it. */
+	built?: number;
 }
 
 function allowedHosts(port: number, extra: string[] = []): Set<string> {
@@ -118,6 +123,7 @@ export function createApp(dir: string, port: number, options: ServeOptions = {})
 			id: meta.id, name: meta.name, title: meta.title, version: meta.version, kind: meta.kind,
 			versions: meta.versions.map((entry) => ({ n: entry.n, at: entry.at, kept: Boolean(versionFile(dir, id, entry.n)) })),
 			notes: meta.legacy ? [] : readNotes(dir, id),
+			listening: listener(dir, meta)?.via ?? null,
 		};
 	};
 
@@ -129,7 +135,8 @@ export function createApp(dir: string, port: number, options: ServeOptions = {})
 		const indexFile = join(dir, "index.json");
 		const metaFile = id ? join(dir, "_pv", id, "meta.json") : "";
 		const notesFile = id ? join(dir, "_pv", id, "notes.json") : "";
-		let seen = { index: mtime(indexFile), version: id ? pageFor(id)?.version : undefined, notes: id ? mtime(notesFile) : 0 };
+		const hears = () => { const meta = id ? pageFor(id) : undefined; return meta ? listener(dir, meta)?.via ?? "" : ""; };
+		let seen = { index: mtime(indexFile), version: id ? pageFor(id)?.version : undefined, notes: id ? mtime(notesFile) : 0, hears: id ? hears() : "" };
 		let beats = 0;
 		const timer = setInterval(() => {
 			lastRequest = Date.now();
@@ -142,7 +149,9 @@ export function createApp(dir: string, port: number, options: ServeOptions = {})
 				try { version = JSON.parse(readFileSync(metaFile, "utf8")).version; } catch {}
 				if (version !== seen.version) { seen.version = version; emit("version", { version }); }
 				const notes = mtime(notesFile);
-				if (notes !== seen.notes) { seen.notes = notes; emit("notes", {}); }
+				// Also when a session starts or ends: the viewer says whether a note would reach one.
+				const now = beats % 6 === 0 ? hears() : seen.hears;
+				if (notes !== seen.notes || now !== seen.hears) { seen.notes = notes; seen.hears = now; emit("notes", {}); }
 			}
 			if (++beats % 30 === 0) res.write(": keep-alive\n\n");
 		}, 500);
@@ -163,11 +172,13 @@ export function createApp(dir: string, port: number, options: ServeOptions = {})
 			// A published page is sandboxed (origin "null") and another site is cross-site: neither may use the API.
 			const origin = req.headers.origin;
 			const site = req.headers["sec-fetch-site"];
-			const ownOrigin = origin === undefined ? undefined : (() => { try { return hosts.has(new URL(origin).host.toLowerCase()); } catch { return false; } })();
+			// An origin without a port is port 80 or 443: a page of another program on this machine, not this server.
+			const bare = (host: string) => port !== 80 && port !== 443 && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(host);
+			const ownOrigin = origin === undefined ? undefined : (() => { try { const host = new URL(origin).host.toLowerCase(); return hosts.has(host) && !bare(host); } catch { return false; } })();
 			if (ownOrigin === false || (site !== undefined && site !== "same-origin" && site !== "none")) return json(res, 403, { error: "the API answers only the pi-visual pages themselves" });
 
 			if (method === "GET") {
-				if (path === "/api/health") return json(res, 200, { ok: true, app: "pi-visual", version: SERVER_VERSION, dir: dirTag(dir), pid: process.pid, daemon: Boolean(options.daemon) });
+				if (path === "/api/health") return json(res, 200, { ok: true, app: "pi-visual", version: SERVER_VERSION, built: options.built ?? SERVER_BUILT, dir: dirTag(dir), pid: process.pid, daemon: Boolean(options.daemon) });
 				if (path === "/api/pages") return json(res, 200, { pages: listVisuals(dir) });
 				if (path === "/api/page") {
 					const view = pageView(url.searchParams.get("page") ?? "");
@@ -204,6 +215,8 @@ export function createApp(dir: string, port: number, options: ServeOptions = {})
 		if (method !== "GET" && method !== "HEAD") return send(res, 405, "GET only\n", { allow: "GET, HEAD" });
 		const head = method === "HEAD";
 
+		if (path === "/favicon.ico") return send(res, 204, "");
+
 		// Thumbnails for the index.
 		const thumb = /^\/_pv\/([^/]+)\/thumb\.png$/.exec(path);
 		if (thumb) {
@@ -225,12 +238,14 @@ export function createApp(dir: string, port: number, options: ServeOptions = {})
 		if (!file) return send(res, 404, "not found\n");
 		const isIndex = basename(file) === "index.html";
 		const version = Number(url.searchParams.get("v"));
-		if (!isIndex && version > 0) {
-			file = versionFile(dir, basename(file).slice(0, -5), version);
-			if (!file) return send(res, 404, `version ${version} of this page is not kept\n`);
-		}
 		try {
-			const body = await readFile(file);
+			let body: string | Buffer;
+			if (!isIndex && version > 0) {
+				// A kept older version, with its attached files put back in.
+				const old = readVersion(dir, basename(file).slice(0, -5), version);
+				if (old === undefined) return send(res, 404, `version ${version} of this page is not kept\n`);
+				body = old;
+			} else body = await readFile(file);
 			return send(res, 200, head ? "" : body, {
 				"content-type": "text/html; charset=utf-8",
 				...(isIndex ? { "x-frame-options": "DENY" } : { "content-security-policy": PAGE_SANDBOX, "cross-origin-resource-policy": "same-site" }),
@@ -252,7 +267,7 @@ export function createApp(dir: string, port: number, options: ServeOptions = {})
 
 export type Probe =
 	| { state: "free" }
-	| { state: "ours"; version: string; pid?: number; daemon?: boolean }
+	| { state: "ours"; version: string; pid?: number; daemon?: boolean; built?: number }
 	| { state: "other-dir" }
 	| { state: "old" }
 	| { state: "foreign"; why: string };
@@ -273,9 +288,9 @@ export async function probe(dir: string, port: number): Promise<Probe> {
 	if (!marker.includes(";")) return { state: "old" };
 	const [tag, version] = marker.split(";");
 	if (tag !== dirTag(dir)) return { state: "other-dir" };
-	let health: { pid?: number; daemon?: boolean } = {};
+	let health: { pid?: number; daemon?: boolean; built?: number } = {};
 	try { health = (await res.json()) as typeof health; } catch {}
-	return { state: "ours", version, pid: health.pid, daemon: health.daemon };
+	return { state: "ours", version, pid: health.pid, daemon: health.daemon, built: health.built };
 }
 
 function portError(port: number, found: Probe): Error {
@@ -321,12 +336,18 @@ const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
  *   "daemon"  a detached server (started now or already running)
  *   "session" this process serves (the detached start failed); it stops with the session
  */
-export async function ensureServer(dir: string, port: number, options: { hosts?: string[]; log?: string } = {}): Promise<{ mode: "daemon" | "session"; server?: Server; note?: string }> {
+export async function ensureServer(dir: string, port: number, options: { hosts?: string[]; log?: string; built?: number; version?: string } = {}): Promise<{ mode: "daemon" | "session"; server?: Server; note?: string }> {
 	mkdirSync(dir, { recursive: true });
 	let found = await probe(dir, port);
-	if (found.state === "ours" && found.version === SERVER_VERSION) return { mode: found.daemon ? "daemon" : "session" };
+	if (found.state === "ours" && found.version === (options.version ?? SERVER_VERSION)) return { mode: found.daemon ? "daemon" : "session" };
 	if (found.state === "ours") {
-		// Same directory, older code. A detached server is ours to replace; one inside another session is not.
+		// Same directory, different code. Replace the server only when this session's code is the newer:
+		// a session still running older code (the extension was edited while it was open) must not keep
+		// restarting the server a newer session started, which would cut every open tab's live updates.
+		if (found.built !== undefined && found.built >= (options.built ?? SERVER_BUILT)) {
+			return { mode: found.daemon ? "daemon" : "session", note: "the page server runs newer pi-visual code than this pi session; /reload this session to match it" };
+		}
+		// A detached server is ours to replace; one inside another session is not.
 		if (!found.daemon || !found.pid) return { mode: "session", note: `an older pi-visual inside another pi session serves port ${port}; new features (viewer, notes) need that session restarted` };
 		try { process.kill(found.pid, "SIGTERM"); } catch {}
 		for (let i = 0; i < 30 && found.state !== "free"; i++) { await wait(100); found = await probe(dir, port); }
@@ -334,7 +355,9 @@ export async function ensureServer(dir: string, port: number, options: { hosts?:
 	if (found.state !== "free") throw portError(port, found);
 
 	// Only a real node can run the server script; anything else (a bundled binary) serves in-process.
-	if (/^node(\.exe)?$/i.test(basename(process.execPath)) && process.env.PI_VISUAL_DAEMON !== "0") {
+	const off = process.env.PI_VISUAL_DAEMON === "0";
+	const node = /^node(\.exe)?$/i.test(basename(process.execPath));
+	if (node && !off) {
 		const logFile = options.log ?? join(dir, "_pv", "server.log");
 		mkdirSync(dirname(logFile), { recursive: true });
 		const log = openSync(logFile, "a");
@@ -342,7 +365,11 @@ export async function ensureServer(dir: string, port: number, options: { hosts?:
 			const child = spawn(process.execPath, [join(HERE, "server-main.ts")], {
 				detached: true,
 				stdio: ["ignore", log, log],
-				env: { ...process.env, PI_VISUAL_DIR: resolve(dir), PI_VISUAL_PORT: String(port), PI_VISUAL_HOSTS: (options.hosts ?? []).join(",") },
+				// Its own small environment: the server outlives the session and has no use for the session's variables (tokens, keys).
+				env: {
+					...Object.fromEntries(Object.entries(process.env).filter(([name]) => name === "PATH" || name.startsWith("PI_VISUAL_"))),
+					PI_VISUAL_DIR: resolve(dir), PI_VISUAL_PORT: String(port), PI_VISUAL_HOSTS: (options.hosts ?? []).join(","),
+				},
 			});
 			child.on("error", () => {});
 			child.unref();
@@ -357,7 +384,7 @@ export async function ensureServer(dir: string, port: number, options: { hosts?:
 		}
 	}
 	const result = await serve(dir, port, { hosts: options.hosts });
-	return result === "shared" ? { mode: "daemon" } : { mode: "session", server: result, note: "the detached server did not start, so this pi session serves the pages and links stop working when it exits" };
+	return result === "shared" ? { mode: "daemon" } : { mode: "session", server: result, note: `${off ? "PI_VISUAL_DAEMON=0" : node ? "the detached server did not start (see _pv/server.log)" : "pi is not running under node here"}, so this pi session serves the pages and links stop working when it exits` };
 }
 
 /** Stop the detached server for `dir` on `port`, if that is what holds the port. */

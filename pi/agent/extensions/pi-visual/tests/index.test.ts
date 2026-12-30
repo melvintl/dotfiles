@@ -3,7 +3,7 @@
  * tests call the tools the way pi does. The only pi runtime import (Type from pi-ai, a schema builder)
  * is replaced by a stand-in through a module hook.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
@@ -103,6 +103,105 @@ export async function run(): Promise<void> {
 		const resolved = await call("feedback_ui", { page: id, resolve: [{ id: "n1", reply: "Named the change in the lead." }] });
 		check(textOf(resolved).includes("Resolved n1") && JSON.parse(readFileSync(join(dir, "_pv", id, "notes.json"), "utf8"))[0].reply === "Named the change in the lead.", "feedback_ui resolve stores the agent's reply for the reader");
 		check(textOf(await call("feedback_ui", {})).includes("No open notes"), "and the note is no longer open");
+
+		section("index: notes reach a session whoever is running");
+		// A second extension instance stands for a second pi session; `where` is the project it runs in.
+		const second = async (session: string, where: string) => {
+			const got: typeof sent = [];
+			const on = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();
+			const itsTools = new Map<string, Tool>();
+			const itsCtx = { cwd: where, sessionManager: { getSessionId: () => session }, ui: { notify: () => {} } };
+			((await import(`../index.ts?session=${session}`)).default as (api: unknown) => void)({ registerTool: (tool: Tool) => itsTools.set(tool.name, tool), registerCommand: () => {}, on: (event: string, handler: (event: unknown, ctx: unknown) => Promise<unknown>) => on.set(event, handler), sendMessage: (message: { customType: string; content: string }, options: unknown) => { got.push({ message, options }); } });
+			return { got, start: () => on.get("session_start")!({}, itsCtx), stop: () => on.get("session_shutdown")!({}, itsCtx), call: (name: string, params: Record<string, unknown>) => itsTools.get(name)!.execute("c", params, undefined, undefined, itsCtx) };
+		};
+		const postNote = async (page: string, text: string) => (await fetch(`http://localhost:${port}/api/notes`, { method: "POST", headers: { origin: `http://localhost:${port}`, "content-type": "application/json" }, body: JSON.stringify({ page, text }) })).status;
+		const got = (list: typeof sent, text: string) => list.filter((item) => item.message.content.includes(text));
+
+		// E2-1: a page id that is not ASCII must not cost later notes (the log was read by byte offset as characters).
+		const kanji = await call("render_ui", { title: "日本語のタイトル", kind: "document", html: "<p class='pv-lead'>本文。</p>", captures: "none" });
+		for (const text of ["note-one", "note-two", "note-three", "note-four"]) {
+			await postNote(text === "note-one" ? kanji.details.id : id, text);
+			await until(() => got(sent, text).length > 0, 6000);
+		}
+		check(["note-one", "note-two", "note-three", "note-four"].every((text) => got(sent, text).length === 1), "four notes, the first on a page with a non-ASCII id, are each delivered once", sent.map((item) => item.message.content.slice(0, 60)));
+
+		// P2-1: another session in the same project does not take a note meant for the live session that made the page.
+		const other = await second("session-B", cwd);
+		await other.start();
+		await postNote(id, "for-the-owner");
+		await until(() => got(sent, "for-the-owner").length > 0, 6000);
+		await new Promise((done) => setTimeout(done, 2500));
+		check(got(sent, "for-the-owner").length === 1 && got(other.got, "for-the-owner").length === 0, "with two sessions in the project, only the one that made the page gets its note");
+		check(textOf(await other.call("feedback_ui", {})).includes("for-the-owner"), "the other session still sees it when it asks (feedback_ui lists the project's open notes)");
+
+		// A2-3/P3: once the session that made the page has ended, a note goes to a session running in the same project.
+		await handlers.get("session_shutdown")!({}, ctx);
+		await postNote(id, "owner-has-gone");
+		const handed = await until(() => got(other.got, "owner-has-gone")[0], 8000);
+		check(Boolean(handed) && (handed!.options as { triggerTurn?: boolean }).triggerTurn === true && /earlier pi session/i.test(handed!.message.content), "after the authoring session ends, a note starts a turn in a session running in the same project, and says the page is not its own", handed?.message.content);
+		check(got(sent, "owner-has-gone").length === 0, "and the ended session is not sent it");
+
+		// E2-7: a note left while no session runs waits, and the next session that starts in the project is told.
+		await other.stop();
+		await postNote(id, "nobody-is-here");
+		const view = await (await fetch(`http://localhost:${port}/api/page?page=${encodeURIComponent(id)}`, { headers: { "sec-fetch-site": "same-origin" } })).json() as { listening: string | null; notes: { text: string; delivered?: unknown }[] };
+		check(view.listening === null && view.notes.find((note) => note.text === "nobody-is-here")?.delivered === undefined, "with no session running the note is not marked as handed over", view.listening);
+		const otherProject = tempDir("another-project");
+		mkdirSync(join(otherProject, ".git"));
+		const elsewhere = await second("session-D", otherProject);
+		await elsewhere.start();
+		await new Promise((done) => setTimeout(done, 2500));
+		check(got(elsewhere.got, "nobody-is-here").length === 0, "a session in another project is not given it");
+		await elsewhere.stop();
+		const later = await second("session-C", cwd);
+		await later.start();
+		const waiting = await until(() => got(later.got, "nobody-is-here")[0], 6000);
+		check(Boolean(waiting) && (waiting!.options as { triggerTurn?: boolean }).triggerTurn !== true, "the next session to start in the project receives the waiting note, without a turn being started for it", waiting?.options);
+		await later.stop();
+		await handlers.get("session_start")!({}, ctx);
+		for (const note of ["n2", "n3", "n4", "n5", "n6", "n7"]) await call("feedback_ui", { page: id, resolve: [{ id: note }] }).catch(() => {});
+		await call("delete_ui", { page: kanji.details.id });
+
+		section("index: reading, restoring and files");
+		const row = JSON.stringify(Array.from({ length: 9000 }, (_, i) => ({ i, label: `row number ${i}` })));
+		const big = await call("render_ui", { title: "One long line", kind: "document", html: `<p class="pv-lead">Before.</p>\n<script>const rows = ${row};</script>\n<p>After.</p>`, captures: "none" });
+		const first = textOf(await call("read_ui", { page: big.details.id }));
+		const piece = textOf(await call("read_ui", { page: big.details.id, offset: 2 }));
+		const next = /offset: 2, column: (\d+)/.exec(piece);
+		check(first.length < 60_000 && piece.length <= 60_000 && Boolean(next), "read_ui never returns more than 60,000 characters, even for one line longer than that, and says how to continue", { first: first.length, piece: piece.length });
+		let rebuilt = "";
+		for (let column = 1, guard = 0; guard < 20; guard++) {
+			const text = textOf(await call("read_ui", { page: big.details.id, offset: 2, column }));
+			const start = text.indexOf(column === 1 ? "<script>const rows" : row.slice(column - 1 - "<script>const rows = ".length, column + 40 - "<script>const rows = ".length));
+			const more = /offset: 2, column: (\d+)/.exec(text);
+			const body = text.slice(start);
+			rebuilt += more ? body.slice(0, Number(more[1]) - column) : body.slice(0, body.indexOf("</script>") + 9);
+			if (!more) break;
+			column = Number(more[1]);
+		}
+		check(rebuilt === `<script>const rows = ${row};</script>`, "following column: returns the long line whole, piece by piece", rebuilt.length);
+		await call("delete_ui", { page: big.details.id });
+
+		const csv1 = join(cwd, "numbers.csv");
+		writeFileSync(csv1, "month,value\nJan,1\n");
+		const filed = await call("render_ui", { title: "Files by version", kind: "document", html: '<p class="pv-lead">Data.</p><script>pv.csv("numbers.csv");</script>', files: [{ path: csv1 }], captures: "none" });
+		writeFileSync(csv1, "month,value\nJan,1\nFeb,2\n");
+		await call("edit_ui", { page: filed.details.id, base_version: 1, edits: [{ old_text: "Data.", new_text: "More data." }], files: [{ path: csv1 }], captures: "none" });
+		const v1 = await (await fetch(`http://localhost:${port}/${filed.details.id}.html?v=1`)).text();
+		check(v1.includes("Jan,1") && !v1.includes("Feb,2") && v1.includes("Data."), "an older version is served with the file it was published with");
+		const back = await call("render_ui", { page: filed.details.id, base_version: 2, restore_version: 1, captures: "none" });
+		const live = readFileSync(back.details.file, "utf8");
+		check(back.details.version === 3 && live.includes("Data.") && !live.includes("Feb,2") && live.includes("Jan,1"), "restore_version publishes an old version again as the next one, with its own data", back.details.version);
+		await call("edit_ui", { page: filed.details.id, base_version: 3, edits: [{ old_text: '<script>pv.csv("numbers.csv");</script>', new_text: "" }], remove_files: ["numbers.csv"], captures: "none" });
+		check(!readFileSync(back.details.file, "utf8").includes("Jan,1") && !textOf(await call("read_ui", { page: filed.details.id })).includes("numbers.csv"), "remove_files drops an attached file from the page");
+		const retitled = await call("render_ui", { page: filed.details.id, base_version: 4, html: '<p class="pv-lead">New body.</p>', captures: "none" });
+		check(textOf(await call("list_ui", {})).includes('"Files by version"') && retitled.details.version === 5, "a republish without a title keeps the page's title");
+		await rejects(() => call("render_ui", { html: "<p>x</p>" }), /needs a title/, "a new page without a title is refused");
+		await rejects(() => call("delete_ui", { page: "files" }), /exact page id/, "delete_ui refuses words that merely match a page");
+		await call("delete_ui", { page: filed.details.id });
+		await commands.get("visuals")!.handler(`restore files by version`, ctx);
+		check(notices.at(-1)!.startsWith('Restored "Files by version"') && existsSync(back.details.file) && (await fetch(`http://localhost:${port}/${filed.details.id}.html`)).status === 200, "/visuals restore brings a deleted page back at its old address", notices.at(-1));
+		await call("delete_ui", { page: filed.details.id });
 
 		section("index: /visuals and delete");
 		await commands.get("visuals")!.handler("", ctx);

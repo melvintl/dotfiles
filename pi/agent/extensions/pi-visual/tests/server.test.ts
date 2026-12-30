@@ -1,11 +1,11 @@
 /** Routes, isolation headers, Host and Origin checks, port sharing, live events, the detached server. No browser. */
-import { spawn } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync, cpSync, existsSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, request, type Server } from "node:http";
 import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { editVisual, readNotes, saveVisual } from "../core.ts";
-import { SERVER_VERSION, dirTag, ensureServer, probe, serve, stopServer } from "../server.ts";
+import { SERVER_BUILT, SERVER_VERSION, dirTag, ensureServer, probe, serve, stopServer } from "../server.ts";
 import { check, freePort, rejects, section, tempDir, until, wait } from "./harness.ts";
 
 const HERE_EXT = join(import.meta.dirname, "..");
@@ -66,6 +66,7 @@ export async function run(): Promise<void> {
 		check((await post("/api/notes", { page: page.id, text: "x" }, { "content-type": "application/json" })).status === 403, "a write without an Origin is refused");
 		check((await post("/api/notes", { page: page.id, text: "x" }, { origin: "null", "content-type": "application/json" })).status === 403, "a write from a sandboxed page (Origin: null) is refused, so a page cannot write notes to the agent");
 		check((await post("/api/notes", { page: page.id, text: "x" }, { origin: "https://evil.example", "content-type": "application/json" })).status === 403, "a write from another site is refused");
+		check((await post("/api/notes", { page: page.id, text: "x" }, { origin: "http://localhost", "content-type": "application/json" })).status === 403, "a write from a page on port 80 of this machine (Origin: http://localhost) is refused");
 		check((await post("/api/notes", { page: page.id, text: "x" }, { origin, "content-type": "text/plain" })).status === 415, "a write that is not JSON is refused");
 		check((await http(port, "/api/pages", { headers: { origin: "null" } })).status === 403 && (await http(port, "/api/pages", { headers: { "sec-fetch-site": "cross-site" } })).status === 403, "a page or another site cannot read the list of pages");
 		check(readNotes(dir, page.id).length === 0, "none of the refused writes stored anything");
@@ -144,14 +145,30 @@ export async function run(): Promise<void> {
 		const older = tempDir("older-code");
 		for (const name of readdirSync(HERE_EXT)) if (/\.(ts|js)$/.test(name)) cpSync(join(HERE_EXT, name), join(older, name));
 		appendFileSync(join(older, "server.ts"), "\n// older\n");
+		// Older code is code last changed earlier.
+		for (const name of readdirSync(older)) utimesSync(join(older, name), new Date(Date.now() - 86_400_000), new Date(Date.now() - 86_400_000));
 		const stale = spawn(process.execPath, [join(older, "server-main.ts")], { detached: true, stdio: "ignore", env: { ...process.env, PI_VISUAL_DIR: home, PI_VISUAL_PORT: String(daemonPort) } });
 		stale.unref();
 		pid = stale.pid;
 		const before = await until(async () => { const found = await probe(home, daemonPort); return found.state === "ours" ? found : undefined; }, 5000) as { version?: string; pid?: number } | undefined;
+		process.env.PV_TEST_TOKEN = "not-for-the-server";
 		const again = await ensureServer(home, daemonPort);
+		delete process.env.PV_TEST_TOKEN;
 		const after = await probe(home, daemonPort) as { state: string; version?: string; pid?: number };
 		pid = after.pid;
 		check(Boolean(before) && before!.version !== SERVER_VERSION && again.mode === "daemon" && after.state === "ours" && after.version === SERVER_VERSION && after.pid !== before!.pid, "a detached server left by older code is replaced by the current one", { before, again, after });
+		// The other way round: a session whose code is older than the server's leaves the server alone (E2-9).
+		const kept: (number | undefined)[] = [];
+		let said = "";
+		for (let i = 0; i < 3; i++) {
+			const result = await ensureServer(home, daemonPort, { built: SERVER_BUILT - 60_000, version: "0000older0000" });
+			said = result.note ?? "";
+			kept.push((await probe(home, daemonPort) as { pid?: number }).pid);
+		}
+		check(kept.every((item) => item === after.pid) && /newer pi-visual code/.test(said), "a session running older code does not restart a newer detached server, and is told to reload", { kept, said });
+		// The detached server keeps PI_VISUAL_* and PATH, not the session's other variables (E2-11).
+		const env = spawnSync("ps", ["eww", "-o", "command=", "-p", String(after.pid)], { encoding: "utf8" }).stdout ?? "";
+		check(env.includes("PI_VISUAL_DIR=") && !env.includes("PV_TEST_TOKEN"), "the detached server does not inherit the session's environment", env.slice(0, 600));
 		check(await stopServer(home, daemonPort), "and that one can be stopped too");
 		check(await until(async () => (await probe(home, daemonPort)).state === "free", 3000), "and the port is free afterwards");
 		pid = undefined;

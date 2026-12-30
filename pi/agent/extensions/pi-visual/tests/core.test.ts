@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-	StaleBaseError, addNote, applyEdits, deleteVisual, describeNote, editVisual, ensureIndex, findVisuals, listPages, listVisuals, pinVisual, readNotes, readVisual,
+	StaleBaseError, addNote, applyEdits, deleteVisual, lintBody, listTrash, readVersion, recordCheck, restoreDeleted, restoreVisual, describeNote, editVisual, ensureIndex, findVisuals, listPages, listVisuals, pinVisual, readNotes, readVisual,
 	refuseSecretPath, resolvePage, resolveRequest, saveVisual, slugify, updateNotes, validate, versionFile,
 } from "../core.ts";
 import { DARK_TOKENS, LIGHT_TOKENS, TEXT_TOKENS } from "../shell.ts";
@@ -169,6 +169,82 @@ export async function run(): Promise<void> {
 	const raceIndex = readFileSync(join(race, "index.html"), "utf8");
 	check((raceIndex.match(/<li /g) ?? []).length === 12 && JSON.parse(readFileSync(join(race, "index.json"), "utf8")).pages.length === 12, "and the index lists all 12", (raceIndex.match(/<li /g) ?? []).length);
 	check(readdirSync(race).filter((name) => name.includes(".tmp") || name.endsWith(".lock")).length === 0, "no temp or lock files are left in the directory");
+
+	section("core: round 2");
+	const r2 = tempDir("round2");
+	// E2-4: a lock left by a writer that died does not hold up or fail the r2Next publish.
+	mkdirSync(join(r2, "_pv", ".index.lock"), { recursive: true });
+	writeFileSync(join(r2, "_pv", ".index.lock", "pid"), "999999");
+	const r2Began = Date.now();
+	const afterLock = saveVisual(r2, { title: "After a dead lock", html: "<p>x</p>" });
+	check(Date.now() - r2Began < 1500 && readFileSync(join(r2, "index.html"), "utf8").includes(afterLock.id), "a lock whose owner is dead is taken over at once and the page is indexed", Date.now() - r2Began);
+	mkdirSync(join(r2, "_pv", ".index.lock"));
+	const began2 = Date.now();
+	const afterBare = saveVisual(r2, { title: "After an ownerless lock", html: "<p>x</p>" });
+	check(Date.now() - began2 < 4000 && existsSync(afterBare.file) && readFileSync(join(r2, "index.html"), "utf8").includes(afterBare.id), "a lock with no owner is taken over within seconds, and the publish succeeds", Date.now() - began2);
+
+	// E2-6: custom elements whose names start like a raw-text tag.
+	for (const html of ['<script-loader src="x"></script-loader><p>ok</p>', "<style-guide>ok</style-guide>", "<base-layout><p>ok</p></base-layout>", "<title-card>ok</title-card>"]) {
+		let error = "";
+		try { validate({ title: "t", html }); } catch (e) { error = (e as Error).message; }
+		check(error === "", `custom element accepted: ${html.slice(0, 16)}`, error);
+	}
+	await rejects(() => validate({ title: "t", html: "<p>x</p><script>let a = 1;" }), /never closed/, "a real unclosed <script> is still refused");
+
+	// E2-3: the credential filter follows the permission config's deny rules.
+	const r2Refused = (path: string, rules?: [string, string][]) => { try { refuseSecretPath(path, rules); return false; } catch { return true; } };
+	check(["/x/prod.env", "/x/app.env.production", "/x/.env", "/x/.env.local", "/x/server.pem", "/x/server.key"].every(r2Refused) && !r2Refused("/x/r2Data.csv") && !r2Refused("/x/.env.example") && !r2Refused("/x/environment.md"), "files matching the permission config's deny rules (*.env, *.env.*, *.pem, *.key) are refused; ordinary files are not");
+	check(r2Refused("/x/y.csv", [["*.csv", "deny"]] as never) && !r2Refused("/x/prod.env", [["*.env", "deny"], ["*prod.env", "allow"]] as never), "the rules are read from the config, not copied: a rule passed in decides, and the last match wins");
+
+	// E2-5: a file belongs to the versions published with it.
+	const r2Data = join(tempDir("data"), "series.csv");
+	writeFileSync(r2Data, "m,v\nJan,1\n");
+	const withFile = saveVisual(r2, { title: "Per version files", html: '<p>one</p><script>pv.csv("series.csv")</script>', files: [{ path: r2Data }], origin: { cwd: dirname(r2Data) } });
+	const r2Extra = join(dirname(r2Data), "extra.csv");
+	writeFileSync(r2Extra, "a\n1\n");
+	await rejects(() => editVisual(r2, { page: withFile.id, baseVersion: 1, files: [{ path: r2Extra }], edits: [{ old_text: "<p>one</p>", new_text: '<img src="pv-file:missing.png" alt="">' }], origin: { cwd: dirname(r2Data) } }), /missing\.png/, "an edit that fails");
+	const r2Next = editVisual(r2, { page: withFile.id, baseVersion: 1, edits: [{ old_text: "one", new_text: "two" }] });
+	check(!readFileSync(r2Next.file, "utf8").includes("extra.csv") && readFileSync(r2Next.file, "utf8").includes("Jan,1"), "leaves no file behind: the following edit carries only what was attached before");
+	writeFileSync(r2Data, "m,v\nJan,1\nFeb,2\n");
+	editVisual(r2, { page: withFile.id, baseVersion: 2, edits: [{ old_text: "two", new_text: "three" }], files: [{ path: r2Data }], origin: { cwd: dirname(r2Data) } });
+	const r2Old = readVersion(r2, withFile.id, 1) ?? "";
+	check(r2Old.includes("Jan,1") && !r2Old.includes("Feb,2") && r2Old.includes("<p>one</p>") && !r2Old.includes("@@pv-blob"), "version 1 still reads with version 1's data after the file was replaced");
+	const r2Restored = restoreVisual(r2, { page: withFile.id, baseVersion: 3, version: 1 });
+	const restoredPage = readFileSync(r2Restored.file, "utf8");
+	check(r2Restored.version === 4 && restoredPage.includes("<p>one</p>") && restoredPage.includes("Jan,1") && !restoredPage.includes("Feb,2"), "restoring version 1 brings back its markup and its data as version 4");
+	const r2Dropped = editVisual(r2, { page: withFile.id, baseVersion: 4, edits: [{ old_text: '<script>pv.csv("series.csv")</script>', new_text: "" }], removeFiles: ["series.csv"] });
+	check(!readFileSync(r2Dropped.file, "utf8").includes("Jan,1") && (readVersion(r2, withFile.id, 4) ?? "").includes("Jan,1"), "a file can be removed from a version on, and earlier versions keep it");
+	await rejects(() => editVisual(r2, { page: withFile.id, baseVersion: 5, edits: [{ old_text: "<p>one</p>", new_text: "<p>1</p>" }], removeFiles: ["nope.csv"] }), /nope\.csv/, "removing a file that is not attached says so");
+
+	// recordCheck and a publish at the same moment: the check must not write an older meta over a newer one.
+	const r2Raced = saveVisual(r2, { title: "Check race", html: "<p>v1</p>" });
+	const r2Recorder = spawn(process.execPath, ["--input-type=module", "-e", `const c = await import(${JSON.stringify(join(HERE, "..", "core.ts"))}); const until = Date.now() + 2500; while (Date.now() < until) c.recordCheck(${JSON.stringify(r2)}, ${JSON.stringify(r2Raced.id)}, { status: "checked", issues: 0 });`], { stdio: "ignore" });
+	let r2Version = 1;
+	const r2Stop = Date.now() + 2000;
+	while (Date.now() < r2Stop && r2Version < 120) { editVisual(r2, { page: r2Raced.id, baseVersion: r2Version, edits: [{ old_text: `v${r2Version}`, new_text: `v${r2Version + 1}` }] }); r2Version++; await new Promise((done) => setTimeout(done, 3)); }
+	await new Promise((done) => r2Recorder.on("close", done));
+	const racedMeta = JSON.parse(readFileSync(join(r2, "_pv", r2Raced.id, "meta.json"), "utf8"));
+	check(racedMeta.version === r2Version && racedMeta.versions.length === r2Version && readFileSync(r2Raced.file, "utf8").includes(`v${r2Version}</p>`), "recording a check while another process publishes loses no version", { meta: racedMeta.version, r2Version });
+	void recordCheck;
+
+	// P2-6: a title match ranks before a mention elsewhere.
+	const r2Rank = tempDir("rank");
+	saveVisual(r2Rank, { title: "Cache design", html: "<p>x</p>" }, new Date("2026-01-01T10:00:00"));
+	saveVisual(r2Rank, { title: "Queue notes", summary: "Mentions the cache design in passing.", html: "<p>x</p>" }, new Date("2026-02-01T10:00:00"));
+	saveVisual(r2Rank, { title: "Cache design review of Q3", html: "<p>x</p>" }, new Date("2026-03-01T10:00:00"));
+	check(findVisuals(r2Rank, { query: "cache design" }).map((page) => page.title).join(" | ") === "Cache design | Cache design review of Q3 | Queue notes", "search puts the exact title first, then titles containing the words, then other matches", findVisuals(r2Rank, { query: "cache design" }).map((page) => page.title));
+	check(findVisuals(r2Rank, {})[0].title === "Cache design review of Q3", "without a query the newest is first");
+
+	// P2-4: the trash can be listed and a page brought r2Back.
+	const binned = deleteVisual(r2Rank, "Queue notes");
+	check(listTrash(r2Rank).some((item) => item.id === binned.id) && !existsSync(join(r2Rank, `${binned.id}.html`)), "a deleted page is listed in the trash");
+	const r2Back = restoreDeleted(r2Rank, "queue");
+	check(r2Back.id === binned.id && existsSync(join(r2Rank, `${binned.id}.html`)) && listVisuals(r2Rank).some((page) => page.id === binned.id && page.version === 1) && listTrash(r2Rank).length === 0, "and restoreDeleted puts it back with its history");
+	await rejects(() => restoreDeleted(r2Rank, "queue"), /no deleted page matches/, "restoring something that is not in the trash says what is");
+
+	// A2-8: source slips the browser forgives.
+	const r2Lint = lintBody('<figure id="f"></figure><div id="f"><p>dup<div><script>const s = "<div>";</script>');
+	check(r2Lint.length === 2 && /"f" ×2/.test(r2Lint[0]) && /2 <div> are never closed/.test(r2Lint[1]) && lintBody('<div id="a"><p id="b">fine</p></div><ul><li>x</ul>').length === 0, "lintBody reports duplicate ids and unclosed blocks, and ignores tags inside scripts", r2Lint);
 
 	section("core: tokens");
 	for (const [name, palette] of [["dark", DARK_TOKENS], ["light", LIGHT_TOKENS]] as const) {

@@ -8,7 +8,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { COMPONENT_CSS } from "./components.ts";
+import { COMPONENT_CSS, printCss } from "./components.ts";
 
 const inline = (name: string) => {
 	const source = readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
@@ -64,11 +64,11 @@ const TOKEN_CSS = `
 	${vars(DARK_TOKENS)}
 	--sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 	--mono: "JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, monospace;
-	--pv-measure: 68ch;
+	--pv-measure: 56ch;
 }
 @media (prefers-color-scheme: light) { :root:not([data-pv-theme="dark"]) { color-scheme: light; ${vars(LIGHT_TOKENS)} } }
 :root[data-pv-theme="light"] { color-scheme: light; ${vars(LIGHT_TOKENS)} }
-@media print { :root, :root[data-pv-theme] { color-scheme: light; ${vars(LIGHT_TOKENS)} } }
+${printCss(`:root, :root[data-pv-theme] { color-scheme: light; ${vars(LIGHT_TOKENS)} }`)}
 `;
 
 /** Element defaults for every kind but mock. Low specificity (:where) wherever a page is likely to override. */
@@ -104,7 +104,14 @@ table { border-collapse: collapse; }
 th, td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; }
 button, select, input, textarea { font: inherit; color: var(--strong); background: var(--panel);
 	border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+select, input, textarea { max-width: 100%; }
 button { cursor: pointer; }
+blockquote { margin: 20px 0; padding: 4px 0 4px 18px; border-left: 3px solid var(--pv-accent); color: var(--strong); font-size: 1.05em; }
+blockquote > :first-child { margin-top: 0; }
+blockquote > :last-child { margin-bottom: 0; }
+blockquote cite, blockquote footer { display: block; margin-top: 8px; color: var(--soft); font-size: .9em; font-style: normal; }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px 16px; margin: 16px 0; min-width: 0; }
+legend { padding: 0 6px; color: var(--soft); font-size: .9rem; }
 button:hover { border-color: var(--soft); }
 details > summary { cursor: pointer; color: var(--strong); }
 hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
@@ -115,15 +122,17 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
 .pv-toc a { color: var(--soft); text-decoration: none; }
 .pv-toc a:hover, .pv-toc a:focus-visible { color: var(--strong); text-decoration: underline; }
 .pv-top { display: inline-block; margin-top: 40px; color: var(--soft); font-size: .85rem; }
-@media print {
+${printCss(`
 	body { max-width: none; padding: 0; overflow: visible; font-size: 11pt; }
-	header.pv .pv-meta a, .pv-toc, .pv-top { display: none; }
+	header.pv .pv-nav, .pv-toc, .pv-top { display: none; }
 	a { color: inherit; }
-	h2, h3 { break-after: avoid; }
-	figure, table, pre, .pv-kpi { break-inside: avoid; }
+	h2, h3, h4 { break-after: avoid; }
+	table, pre, .pv-kpi, .pv-callout, blockquote, li { break-inside: avoid; }
+	figure { break-inside: avoid; }
+	figcaption { break-before: avoid; }
 	/* Canvas pixels and Mermaid colours were resolved for the screen theme: keep their backdrop so they stay legible. */
 	[data-pv-rendered="dark"] :is(canvas, .mermaid svg, .pv-keep-dark) { background: #282c34 !important; print-color-adjust: exact; -webkit-print-color-adjust: exact; border-radius: 6px; }
-}
+`)}
 `;
 
 /** Layout and chrome that differ by kind. */
@@ -173,11 +182,13 @@ const KIND_CSS = `
 /* In the check's images the slides are stacked, so every one of them is in the picture. */
 [data-pv-kind="deck"][data-pv-check] body, [data-pv-kind="deck"][data-pv-check] main { height: auto; overflow: visible; }
 [data-pv-kind="deck"][data-pv-check] .pv-deck-count { display: none; }
-@media print {
-	[data-pv-kind="deck"] body, [data-pv-kind="deck"] main { height: auto; overflow: visible; }
-	[data-pv-kind="deck"] .pv-slide { min-height: 0; height: 100vh; break-after: page; border: 0; }
+/* Paper: one slide per landscape sheet. The page box is 10in by 7.5in, so a 4:3 slide fills it exactly. */
+@page deck { size: 11in 8.5in; margin: 0.5in; }
+${printCss(`
+	[data-pv-kind="deck"] body, [data-pv-kind="deck"] main { height: auto; overflow: visible; page: deck; }
+	[data-pv-kind="deck"] .pv-slide { min-height: 0; height: auto; aspect-ratio: 4 / 3; overflow: hidden; break-after: page; break-inside: avoid; border: 0; padding: 4% 6%; }
 	[data-pv-kind="deck"] .pv-deck-count { display: none; }
-}
+`)}
 `;
 
 /** A mock is the author's canvas: tokens and opt-in classes are available, nothing is painted or padded by the shell. */
@@ -229,7 +240,7 @@ export function pageShell(input: ShellInput): string {
 	const theme = input.theme && input.theme !== "auto" ? ` data-pv-theme="${input.theme}"` : "";
 	const header = kind === "mock" || kind === "deck"
 		? ""
-		: `<header class="pv"><h1>${title}</h1><p class="pv-meta"><time datetime="${input.now.toISOString()}">${date} ${hh}:${mm}</time> · v${input.version} · <a href="index.html" target="_top">all pages</a></p></header>\n`;
+		: `<header class="pv"><h1>${title}</h1><p class="pv-meta"><time datetime="${input.now.toISOString()}">${date} ${hh}:${mm}</time> · v${input.version}<span class="pv-nav"> · <a href="index.html" target="_top">all pages</a></span></p></header>\n`;
 	const data = Object.entries(input.data ?? {})
 		.map(([name, text]) => `<script type="application/json" data-pv-file="${escapeHtml(name)}">${jsonForScript(text)}</script>`)
 		.join("\n");

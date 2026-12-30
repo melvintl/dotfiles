@@ -38,7 +38,7 @@ export function inspectPage() {
 	let widest: Element | undefined;
 	let reach = width + 2;
 	for (const el of document.body.querySelectorAll("*")) {
-		if (el.closest("svg") && el.tagName.toLowerCase() !== "svg") continue;
+		if ((el.closest("svg") && el.tagName.toLowerCase() !== "svg") || el.closest(".pv-sr, #pv-pins")) continue;
 		const rect = el.getBoundingClientRect();
 		if (rect.right <= reach || !rect.width || !rect.height) continue;
 		const style = getComputedStyle(el);
@@ -52,7 +52,9 @@ export function inspectPage() {
 	}
 
 	for (const el of document.querySelectorAll(".mermaid")) {
-		if (!el.querySelector("svg")) found.push([1, "Mermaid did not render", `"${name(el).slice(0, 50)}"`, "check the import in references/libraries.md and the diagram syntax"]);
+		// A block showing the drawing saved at publish time (see runtime.js) is drawn, by its stand-in.
+		const standIn = (el as HTMLElement).dataset.pvBaked && el.nextElementSibling?.matches(".pv-mermaid-saved") && el.nextElementSibling.querySelector("svg");
+		if (!el.querySelector("svg") && !standIn) found.push([1, "Mermaid did not render", `"${name(el).slice(0, 50)}"`, "check the import in references/libraries.md and the diagram syntax"]);
 	}
 	for (const el of document.querySelectorAll('[data-pv-graph="pending"], [data-pv-chart="pending"]')) {
 		found.push([1, "a pv drawing never finished", `${tagOf(el)}`, "its layout library did not load or its promise never settled"]);
@@ -381,7 +383,9 @@ export function inspectGeometry() {
 		// Lines through boxes. Boxes are stroked and filled shapes that do not contain other boxes (so zones and lanes are skipped).
 		const area = bounds.width * bounds.height;
 		// Node dots in force graphs often have no outline, so filled circles count; rectangles need an outline (filled-only ones are bars or label backgrounds).
-		const candidates = shapes.filter((shape) => (/^(circle|ellipse)$/.test(shape.tagName) ? filled(shape) : /^(rect|polygon)$/.test(shape.tagName) && filled(shape) && stroked(shape)) && !shape.closest(".edgeLabel, .labelBkg, .cluster, .pv-chart"))
+		const candidates = shapes.filter((shape) => (/^(circle|ellipse)$/.test(shape.tagName) ? filled(shape) : /^(rect|polygon)$/.test(shape.tagName) && filled(shape) && stroked(shape)) && !shape.closest(".edgeLabel, .labelBkg, .cluster, .pv-chart")
+			// Mermaid sequence furniture: a note sits over the lifelines it is about, and an activation bar is on its lifeline.
+			&& !shape.matches('.note, [class*="activation"], .loopLine, .labelBox'))
 			.map((shape) => ({ shape, r: shape.getBoundingClientRect() }))
 			.filter(({ r }) => r.width >= 16 && r.height >= 12 && r.width * r.height < area * .12);
 		const boxes = candidates.filter((a) => !candidates.some((b) => b !== a && b.r.left >= a.r.left && b.r.right <= a.r.right && b.r.top >= a.r.top && b.r.bottom <= a.r.bottom && b.r.width * b.r.height < a.r.width * a.r.height));
@@ -427,6 +431,9 @@ export function inspectContent() {
 	const found: any[] = [];
 	const kind = document.querySelector('meta[name="pv-kind"]')?.getAttribute("content") ?? "explainer";
 	const explainer = kind === "explainer";
+	if (kind === "deck" && !document.querySelector("main .pv-slide")) {
+		found.push([1, "a deck has no slides", "nothing in the body has class pv-slide, so it is one long page: no slide per screen, no arrow keys", 'wrap each slide in <section class="pv-slide">…</section> (references/deck.md), or use kind: "document"']);
+	}
 	const shown = (el: Element) => {
 		const style = getComputedStyle(el);
 		const rect = el.getBoundingClientRect();
@@ -562,8 +569,8 @@ export function inspectContent() {
  * marker. Headings stay, so the reader knows the question.
  */
 export function hideProse() {
-	const KEEP = "figure, svg, canvas, img, video, iframe, table, .mermaid, [data-pv-graph], [data-pv-chart], h1, h2, h3, header.pv, style, script";
-	const DRAWING = "svg, canvas, img, video, iframe, table, .mermaid, [data-pv-graph], [data-pv-chart]";
+	const KEEP = "figure, svg, canvas, img, video, iframe, table, .mermaid, .pv-mermaid-saved, [data-pv-graph], [data-pv-chart], h1, h2, h3, header.pv, style, script";
+	const DRAWING = "svg, canvas, img, video, iframe, table, .mermaid, .pv-mermaid-saved, [data-pv-graph], [data-pv-chart]";
 	const painted = (el: Element) => {
 		const style = getComputedStyle(el);
 		return (style.backgroundColor !== "rgba(0, 0, 0, 0)" && style.backgroundColor !== "transparent") || parseFloat(style.borderTopWidth) + parseFloat(style.borderLeftWidth) > 0 || style.backgroundImage !== "none";
