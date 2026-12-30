@@ -145,6 +145,8 @@ const KIND_CSS = `
 [data-pv-kind="document"] main > :where(*), [data-pv-kind="document"] main > section > :where(*) { max-width: 46rem; margin-left: auto; margin-right: auto; }
 [data-pv-kind="document"] main > :where(section), [data-pv-kind="document"] main > :where(figure, .pv-scroll, table, .split, .pv-columns, .pv-kpis, .pv-wide),
 [data-pv-kind="document"] main > section > :where(figure, .pv-scroll, table, .split, .pv-columns, .pv-kpis, .pv-wide) { max-width: none; }
+/* A wide figure spans the page; its caption stays with the text column it belongs to. */
+[data-pv-kind="document"] main :where(figure) > figcaption { max-width: var(--pv-measure); margin-inline: auto; }
 [data-pv-kind="document"] main > :where(table), [data-pv-kind="document"] main > section > :where(table) { max-width: 100%; }
 [data-pv-kind="document"] .pv-lead { font-size: 1.3rem; }
 [data-pv-kind="document"] .pv-toc { border-left: 2px solid var(--line); padding-left: 16px; }

@@ -107,6 +107,39 @@ export async function run(): Promise<void> {
 	const drawnWidth = Number(/viewBox="0 0 ([\d.]+)/.exec(drawing)?.[1] ?? 0);
 	check(drawnWidth >= 606, `and the drawing fills at least half of the 1212px figure (${drawnWidth}px)`);
 
+	// A2-1, A2-10, O2-7: two edges between one pair, cycles, a state machine. Labels go beside their line.
+	const pairs = await run1(body(join(HERE, "fixtures", "graph", "pairs-and-cycles.html")));
+	clean("pv.graph with a two-way pair, a returning cycle, a tree, a state machine and a pipeline: no issues", pairs);
+	const pairsBaked = JSON.parse(/<script type="application\/json" id="pv-baked">(.*?)<\/script>/s.exec(readFileSync(pairs.file, "utf8"))?.[1] ?? "{}");
+	const struck: string[] = [];
+	let labelCount = 0;
+	for (const variants of Object.values(pairsBaked.graphs ?? {}) as { html: string }[][]) {
+		for (const { html } of variants) {
+			const segments: number[][] = [];
+			for (const path of html.matchAll(/<path class="pv-edge[^"]*" d="M([^"]+)"/g)) {
+				const points = path[1].split("L").map((pair) => pair.trim().split(" ").map(Number));
+				for (let i = 1; i < points.length; i++) segments.push([...points[i - 1], ...points[i]]);
+			}
+			for (const label of html.matchAll(/<text class="pv-edge-label" x="([\d.]+)" y="([\d.]+)"[^>]*>(.*?)<\/text>/g)) {
+				labelCount++;
+				const lines = [...label[3].matchAll(/<tspan[^>]*>([^<]*)<\/tspan>/g)].map((match) => match[1]);
+				// A cautious box for the words: 6px per character is narrower than any 14px label draws.
+				const half = Math.max(...lines.map((line) => line.length)) * 6 / 2;
+				const box = { left: Number(label[1]) - half, right: Number(label[1]) + half, top: Number(label[2]) - 10, bottom: Number(label[2]) + (lines.length - 1) * 18 + 3 };
+				if (segments.some(([x1, y1, x2, y2]) => Math.max(x1, x2) > box.left && Math.min(x1, x2) < box.right && Math.max(y1, y2) > box.top && Math.min(y1, y2) < box.bottom)) struck.push(lines.join(" "));
+			}
+		}
+	}
+	check(labelCount >= 20 && struck.length === 0, `no edge runs through any of the ${labelCount} edge labels pv.graph placed`, struck);
+	// O2-14: the layout report itself. A drawing that cannot fit is an issue with advice the caller can follow.
+	const tooWide = await run1(body(join(HERE, "fixtures", "graph", "too-wide.html")));
+	reports("a pv.graph drawing wider than its figure", tooWide, /pv\.graph layout: the drawing is \d+px wide and the figure has \d+px.*Fix: set direction: "down"/);
+	const bakedOf = (file: string) => JSON.parse(/<script type="application\/json" id="pv-baked">(.*?)<\/script>/s.exec(readFileSync(file, "utf8"))?.[1] ?? "{}") as { graphs?: Record<string, { room: number; html: string }[]> };
+	const map = await run1(body(join(HERE, "fixtures", "output", "05-graph.html")));
+	const mapDrawing = Object.values(bakedOf(map.file).graphs ?? {})[0]?.find((variant) => variant.room > 1100)?.html ?? "";
+	const mapWidth = Number(/viewBox="0 0 ([\d.]+)/.exec(mapDrawing)?.[1] ?? 9999);
+	check(mapWidth <= 1212 && !map.result.notes.some((note) => /scrolls sideways at 1280px/.test(note)), `the 15-node map (fixture 05-graph) is laid out to fit its 1212px figure (${mapWidth}px)`, map.result.notes);
+
 	const zones = await page(`<figure class="pv-figure" id="z"><figcaption>One box in a zone with a long name.</figcaption></figure><script>pv.graph("#z", { label: "A zone whose title is wider than its content", groups: [{ id: "g", label: "Headless Chrome, throwaway profile, one per check" }, { id: "h", label: "pi" }], nodes: [{ id: "a", label: "Tool", group: "h" }, { id: "b", label: "Page", group: "g" }], edges: [{ from: "a", to: "b", label: "loads" }] });</script>`);
 	clean("a pv.graph zone title wider than its content stays inside the zone", zones);
 

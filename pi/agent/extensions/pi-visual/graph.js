@@ -1,7 +1,8 @@
 /*
  * pv.graph(target, spec): draw a node-link diagram from data. ELK lays it out
  * (layered, orthogonal edges, nested groups), so the author never places
- * coordinates, labels never sit on lines and edges never cross boxes.
+ * coordinates. Edge labels are set beside their line, clear of every line and box;
+ * what could not be drawn cleanly is reported to the browser check.
  *
  * Every page shell inlines this file. It does nothing until a page calls it,
  * and loads ELK from cdn.jsdelivr.net only then. The browser check bakes the
@@ -113,8 +114,10 @@
 	}
 
 	/** Build the ELK graph. Sizes come from measured text; groups become compound nodes. */
-	function elkGraph(spec, font, direction, variant = {}) {
-		const nodeMax = spec.nodeWidth ?? 240;
+	function elkGraph(spec, font, direction, variant = {}, compact = false) {
+		// Compact: boxes wrap their text sooner and zones pad less, for a drawing that would not fit its figure.
+		const nodeMax = compact ? Math.min(spec.nodeWidth ?? 240, 168) : spec.nodeWidth ?? 240;
+		const pad = compact ? 10 : 16;
 		const sized = new Map();
 		const elkNodes = new Map();
 		for (const node of spec.nodes) {
@@ -134,14 +137,14 @@
 				});
 				continue;
 			}
-			const label = wrap(node.label ?? node.id, font["pv-label"], nodeMax - 32);
-			const note = node.note ? wrap(node.note, font["pv-note"], nodeMax - 32) : [];
+			const label = wrap(node.label ?? node.id, font["pv-label"], nodeMax - pad * 2);
+			const note = node.note ? wrap(node.note, font["pv-note"], nodeMax - pad * 2) : [];
 			const lineL = Math.round(font["pv-label"].size * 1.35);
 			const lineN = Math.round(font["pv-note"].size * 1.35);
 			const textWidth = Math.max(...label.map((line) => width(line, font["pv-label"])), ...note.map((line) => width(line, font["pv-note"])));
-			const w = Math.ceil(Math.max(spec.nodeMinWidth ?? 96, textWidth + 32));
+			const w = Math.ceil(Math.max(compact ? Math.min(spec.nodeMinWidth ?? 96, 72) : spec.nodeMinWidth ?? 96, textWidth + pad * 2));
 			const h = Math.ceil(14 + label.length * lineL + (note.length ? 4 + note.length * lineN : 0) + 10);
-			sized.set(node.id, { label, note, lineL, lineN });
+			sized.set(node.id, { label, note, lineL, lineN, pad });
 			const options = {};
 			if (Number.isInteger(node.rank)) options["elk.partitioning.partition"] = String(node.rank);
 			elkNodes.set(node.id, { id: node.id, width: w, height: h, layoutOptions: options });
@@ -155,9 +158,9 @@
 				children: [],
 				labels: title,
 				layoutOptions: {
-					"elk.padding": "[top=14,left=20,bottom=20,right=20]",
+					"elk.padding": compact ? "[top=10,left=12,bottom=12,right=12]" : "[top=14,left=20,bottom=20,right=20]",
 					"elk.nodeLabels.placement": "INSIDE V_TOP H_LEFT",
-					"elk.nodeLabels.padding": "[top=12,left=18,bottom=4,right=18]",
+					"elk.nodeLabels.padding": compact ? "[top=10,left=12,bottom=2,right=12]" : "[top=12,left=18,bottom=4,right=18]",
 					"elk.nodeSize.constraints": "[NODE_LABELS, MINIMUM_SIZE]",
 					"elk.nodeSize.minimum": "(96, 72)",
 				},
@@ -175,10 +178,11 @@
 				"elk.layered.spacing.nodeNodeBetweenLayers": String(spec.layerGap ?? 64),
 				"elk.spacing.nodeNode": String(spec.nodeGap ?? 36),
 				"elk.spacing.edgeNode": "18",
-				"elk.spacing.edgeEdge": "14",
+				// Two lines side by side leave room for a label between them.
+				"elk.spacing.edgeEdge": "22",
 				"elk.spacing.edgeLabel": "6",
 				"elk.layered.spacing.edgeNodeBetweenLayers": "18",
-				"elk.layered.spacing.edgeEdgeBetweenLayers": "12",
+				"elk.layered.spacing.edgeEdgeBetweenLayers": "22",
 				"elk.partitioning.activate": String(spec.nodes.some((node) => Number.isInteger(node.rank))),
 				"elk.edgeLabels.placement": "CENTER",
 				...variant,
@@ -222,10 +226,25 @@
 		return { at, boxes };
 	}
 
+	/** Every edge's route as absolute straight segments. */
+	function routesOf(layout, at) {
+		return layout.edges.map((out) => {
+			const origin = at.get(out.container ?? "__root") ?? { x: 0, y: 0 };
+			const segments = [];
+			for (const section of out.sections ?? []) {
+				const points = [section.startPoint, ...(section.bendPoints ?? []), section.endPoint].map((p) => ({ x: origin.x + p.x, y: origin.y + p.y }));
+				for (let i = 1; i < points.length; i++) segments.push([points[i - 1], points[i]]);
+			}
+			return { out, origin, segments };
+		});
+	}
+
 	/**
-	 * Where each edge label goes: centred on a straight stretch of its own edge (the label's halo
-	 * interrupts the line), clear of boxes, zone titles, other labels and, when possible, other edges.
-	 * ELK only reserves room for a label beside the source end; that spot is the fallback.
+	 * Where each edge label goes: beside a stretch of its own edge, a few pixels off the line, so no
+	 * line runs through the words. A spot is refused when it touches a box, a zone outline or title,
+	 * another label, or any edge (its own included); among the rest the one nearest the middle of the
+	 * edge wins, with a penalty when another edge is as close as its own (the reader could not tell
+	 * whose label it is). A label that cannot be placed cleanly is reported, not drawn over a line.
 	 */
 	function placeLabels(spec, layout, built, font, at, boxes) {
 		const groupIds = new Set((spec.groups ?? []).map((group) => group.id));
@@ -237,57 +256,68 @@
 			// The zone outline itself: a label must not sit on it.
 			if (box) solid.push({ x: box.x - 2, y: box.y - 2, w: box.w + 4, h: 4 }, { x: box.x - 2, y: box.y + box.h - 2, w: box.w + 4, h: 4 }, { x: box.x - 2, y: box.y - 2, w: 4, h: box.h + 4 }, { x: box.x + box.w - 2, y: box.y - 2, w: 4, h: box.h + 4 });
 		}
-		const routes = layout.edges.map((out) => {
-			const origin = at.get(out.container ?? "__root") ?? { x: 0, y: 0 };
-			const segments = [];
-			for (const section of out.sections ?? []) {
-				const points = [section.startPoint, ...(section.bendPoints ?? []), section.endPoint].map((p) => ({ x: origin.x + p.x, y: origin.y + p.y }));
-				for (let i = 1; i < points.length; i++) segments.push([points[i - 1], points[i]]);
-			}
-			return { out, origin, segments };
-		});
-		const hits = (r, s) => r.x < s.x + s.w && r.x + r.w > s.x && r.y < s.y + s.h && r.y + r.h > s.y;
-		const crosses = (r, [a, b]) => Math.max(a.x, b.x) > r.x && Math.min(a.x, b.x) < r.x + r.w && Math.max(a.y, b.y) > r.y && Math.min(a.y, b.y) < r.y + r.h;
+		const routes = routesOf(layout, at);
+		const all = routes.flatMap((route) => route.segments.map((segment) => ({ route, segment })));
+		const hits = (r, s, pad = 0) => r.x - pad < s.x + s.w && r.x + r.w + pad > s.x && r.y - pad < s.y + s.h && r.y + r.h + pad > s.y;
+		const crosses = (r, [a, b], pad = 0) => Math.max(a.x, b.x) > r.x - pad && Math.min(a.x, b.x) < r.x + r.w + pad && Math.max(a.y, b.y) > r.y - pad && Math.min(a.y, b.y) < r.y + r.h + pad;
+		const GAP = 5;
 		const placed = [];
 		const spots = new Map();
-		for (const route of routes) {
+		const order = routes.filter((route) => built.edgeText.has(route.out.id))
+			// Short edges have the fewest places to put a label: they choose first.
+			.map((route) => ({ route, total: route.segments.reduce((sum, [a, b]) => sum + Math.abs(a.x - b.x) + Math.abs(a.y - b.y), 0) }))
+			.sort((a, b) => a.total - b.total);
+		for (const { route, total } of order) {
 			const text = built.edgeText.get(route.out.id);
-			if (!text) continue;
-			const w = Math.max(...text.lines.map((line) => width(line, font["pv-edge-label"]))) + 10;
-			const h = text.lines.length * text.lineE + 4;
-			const total = route.segments.reduce((sum, [a, b]) => sum + Math.abs(a.x - b.x) + Math.abs(a.y - b.y), 0);
+			const w = Math.max(...text.lines.map((line) => width(line, font["pv-edge-label"]))) + 8;
+			const h = text.lines.length * text.lineE + 2;
 			let best;
+			const consider = (rect, mid, extra) => {
+				if (rect.x < 0 || rect.y < 0 || rect.x + rect.w > layout.width || rect.y + rect.h > layout.height) return;
+				if (solid.some((box) => hits(rect, box, 2)) || placed.some((other) => hits(rect, other, 4))) return;
+				if (all.some(({ segment }) => crosses(rect, segment, 1.5))) return;
+				// Another edge closer than the label's own line makes it ambiguous.
+				const crowd = all.filter(({ route: other, segment }) => other !== route && crosses(rect, segment, GAP + 3)).length;
+				const cost = crowd * 400 + Math.abs(mid - 0.5) * 100 + extra;
+				if (!best || cost < best.cost) best = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2, rect, cost };
+			};
 			let walked = 0;
 			for (const [a, b] of route.segments) {
 				const length = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
-				const flat = a.y === b.y;
-				if (length >= (flat ? w + 24 : h + 20)) {
-					const slack = (length - (flat ? w + 16 : h + 12)) / 2 / length;
-					for (const f of [0.5, 0.5 - slack * 0.6, 0.5 + slack * 0.6, 0.5 - slack, 0.5 + slack]) {
-						const x = a.x + (b.x - a.x) * f;
-						const y = a.y + (b.y - a.y) * f;
-						const rect = { x: x - w / 2, y: y - h / 2, w, h };
-						if (rect.x < 0 || rect.y < 0 || rect.x + w > layout.width || rect.y + h > layout.height) continue;
-						if (solid.some((box) => hits(rect, box)) || placed.some((other) => hits(rect, other))) continue;
-						const others = routes.filter((other) => other !== route).reduce((n, other) => n + other.segments.filter((segment) => crosses(rect, segment)).length, 0);
-						// Prefer no other line under the label, then the middle of the whole edge, then a horizontal stretch.
-						const cost = others * 1000 + Math.abs((walked + length * f) / total - 0.5) * 100 + (flat ? 0 : 15);
-						if (!best || cost < best.cost) best = { x, y, rect, cost };
+				if (length < 12) { walked += length; continue; }
+				const flat = Math.abs(a.y - b.y) < 0.5;
+				const need = flat ? w : h;
+				// Along the stretch: centred, then towards either end while the label still lies beside it.
+				const slack = Math.max(0, (length - need - 12) / 2 / length);
+				const short = length < need ? 40 : 0;
+				for (const f of [0.5, 0.5 - slack * 0.5, 0.5 + slack * 0.5, 0.5 - slack, 0.5 + slack]) {
+					const x = a.x + (b.x - a.x) * f;
+					const y = a.y + (b.y - a.y) * f;
+					const mid = (walked + length * f) / total;
+					if (flat) {
+						consider({ x: x - w / 2, y: y - GAP - h, w, h }, mid, short);
+						consider({ x: x - w / 2, y: y + GAP, w, h }, mid, short + 4);
+					} else {
+						consider({ x: x + GAP, y: y - h / 2, w, h }, mid, short + 10);
+						consider({ x: x - GAP - w, y: y - h / 2, w, h }, mid, short + 14);
 					}
+					if (!slack) break;
 				}
 				walked += length;
-			}
-			const label = route.out.labels?.[0];
-			if ((!best || best.cost >= 1000) && label) {
-				const x = route.origin.x + label.x + label.width / 2;
-				const y = route.origin.y + label.y + label.height / 2;
-				const rect = { x: x - w / 2, y: y - h / 2, w, h };
-				if (!best || !placed.some((other) => hits(rect, other))) best = { x, y, rect, cost: 0 };
 			}
 			if (best) {
 				placed.push(best.rect);
 				spots.set(route.out.id, best);
+				continue;
 			}
+			// No clean spot. The room ELK kept beside the source end is used, and the layout reports it.
+			const label = route.out.labels?.[0];
+			if (!label) continue;
+			const x = route.origin.x + label.x + label.width / 2;
+			const y = route.origin.y + label.y + label.height / 2;
+			const rect = { x: x - w / 2, y: y - h / 2, w, h };
+			placed.push(rect);
+			spots.set(route.out.id, { x, y, rect, cost: 1000, crowded: all.some(({ segment }) => crosses(rect, segment, 1)) || placed.slice(0, -1).some((other) => hits(rect, other)) });
 		}
 		return spots;
 	}
@@ -302,7 +332,7 @@
 		return undefined;
 	}
 
-	function draw(spec, layout, built, font, n) {
+	function draw(spec, layout, built, font, n, spots) {
 		const { at, boxes } = absolute(layout);
 		const W = Math.ceil(layout.width + MARGIN * 2);
 		const H = Math.ceil(layout.height + MARGIN * 2);
@@ -352,7 +382,7 @@
 			if (node.tone) rect.style.stroke = `var(--${node.tone})`;
 			if (node.shape === "store") svg("path", { class: "pv-node-detail", d: `M${box.x} ${box.y + 9}H${box.x + box.w}` }, g);
 			const center = spec.align === "center";
-			const tx = center ? box.x + box.w / 2 : box.x + 16;
+			const tx = center ? box.x + box.w / 2 : box.x + (text.pad ?? 16);
 			const anchor = center ? "middle" : undefined;
 			let y = box.y + 14 + font["pv-label"].size * 0.95;
 			textBlock(g, text.label, tx, y, text.lineL, "pv-label", anchor);
@@ -360,7 +390,6 @@
 			nodeEls.set(node.id, g);
 		}
 
-		const spots = placeLabels(spec, layout, built, font, at, boxes);
 		const edgeEls = [];
 		for (const [i, edge] of (spec.edges ?? []).entries()) {
 			const out = layout.edges.find((e) => e.id === `e${i}`);
@@ -460,7 +489,7 @@
 	 * reading direction, edges that take a long way round, and labels far from both ends.
 	 * Used to choose between candidate layouts and reported to the browser check.
 	 */
-	function quality(spec, layout, direction) {
+	function quality(spec, layout, direction, spots) {
 		const { at, boxes } = absolute(layout);
 		const centre = (id) => { const b = boxes.get(id); return { x: b.x + b.w / 2, y: b.y + b.h / 2 }; };
 		const along = direction === "down" || direction === "up" ? "y" : "x";
@@ -504,14 +533,11 @@
 				cost += 800;
 				issues.push(`"${name(edge.from)}" → "${name(edge.to)}" takes a long way round (${Math.round(run)}px of line for boxes ${Math.round(direct)}px apart)`);
 			}
-			const label = out?.labels?.[0];
-			if (label) {
-				const lx = origin.x + label.x + label.width / 2;
-				const ly = origin.y + label.y + label.height / 2;
-				const gap = (id) => { const box = boxes.get(id); return Math.max(box.x - lx, lx - box.x - box.w, 0) + Math.max(box.y - ly, ly - box.y - box.h, 0); };
-				const far = Math.min(gap(edge.from), gap(edge.to));
-				if (far > 280) issues.push(`the label "${edge.label}" sits ${Math.round(far)}px from both "${name(edge.from)}" and "${name(edge.to)}"`);
-			}
+			const spot = out ? spots.get(out.id) : undefined;
+			if (spot?.crowded) {
+				cost += 2500;
+				issues.push(`there is no clear place for the label "${edge.label}" on "${name(edge.from)}" → "${name(edge.to)}", so it touches a line or another label`);
+			} else if (spot) cost += Math.min(spot.cost, 800) * 0.5;
 		});
 		// Reading starts at the first node listed: it belongs at the start corner, not wherever the layering left it.
 		const start = boxes.get(spec.nodes[0].id);
@@ -526,20 +552,48 @@
 	 */
 	async function choose(spec, font, elk, room) {
 		const directions = spec.direction ? [spec.direction] : ["right", "down"];
-		const variants = [{}, { "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES", "elk.layered.cycleBreaking.strategy": "MODEL_ORDER" }];
+		const orders = [{}, { "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES", "elk.layered.cycleBreaking.strategy": "MODEL_ORDER" }];
+		// Text may shrink to 12px before a drawing is allowed to scroll sideways.
+		const smallest = Math.min(...Object.values(font).map((item) => item.size));
+		const fits = (width) => width * Math.max(12.1 / smallest, 0.8) <= room;
 		let best;
-		for (const direction of directions) {
-			for (const variant of variants) {
-				const built = elkGraph(spec, font, direction, { ...variant, ...(spec.elk ?? {}) });
-				const layout = await elk.layout(built.root);
-				const q = quality(spec, layout, direction);
-				const width = layout.width + MARGIN * 2;
-				// Then sideways scrolling, and a drawing that leaves most of the figure empty.
-				const cost = q.cost + Math.max(0, width - room) * 6 + Math.max(0, room * 0.5 - width) * 1.5 + layout.height * 0.15;
-				if (!best || cost < best.cost - 1) best = { built, layout, direction, cost, issues: q.issues };
-			}
+		const attempt = async (direction, order, tight) => {
+			const built = elkGraph(spec, font, direction, { ...order, ...tight, ...(spec.elk ?? {}) }, Object.keys(tight).length > 0);
+			const layout = await elk.layout(built.root);
+			const { at, boxes } = absolute(layout);
+			const spots = placeLabels(spec, layout, built, font, at, boxes);
+			const q = quality(spec, layout, direction, spots);
+			const width = layout.width + MARGIN * 2;
+			// Then sideways scrolling, and a drawing that leaves most of the figure empty.
+			const cost = q.cost + (fits(width) ? Math.max(0, width - room) * 1.5 : 1200 + (width - room) * 6) + Math.max(0, room * 0.5 - width) * 1.5 + layout.height * 0.15;
+			if (!best || cost < best.cost - 1) best = { built, layout, direction, cost, issues: q.issues, spots, width };
+		};
+		for (const direction of directions) for (const order of orders) await attempt(direction, order, {});
+		if (!fits(best.width)) {
+			// Too wide for the figure: the same layouts packed tighter.
+			const tight = { "elk.layered.spacing.nodeNodeBetweenLayers": String(Math.min(spec.layerGap ?? 64, 40)), "elk.spacing.nodeNode": String(Math.min(spec.nodeGap ?? 36, 22)), "elk.spacing.edgeNode": "12", "elk.layered.spacing.edgeNodeBetweenLayers": "12", "elk.spacing.edgeEdge": "14", "elk.layered.spacing.edgeEdgeBetweenLayers": "14" };
+			for (const direction of directions) for (const order of orders) await attempt(direction, order, tight);
+		}
+		if (!fits(best.width)) {
+			const wide = spec.nodes.filter((node) => node.shape !== "dot").length;
+			best.issues.unshift(`the drawing is ${Math.round(best.width)}px wide and the figure has ${Math.round(room)}px, so the reader has to scroll sideways to see ${wide} boxes`);
 		}
 		return best;
+	}
+
+	/**
+	 * Size the drawing for its figure: shrunk to fit while its smallest text stays at 12px or more,
+	 * and in a deck enlarged towards the slide's width so it reads from the back of a room.
+	 */
+	function fit(drawing, layout, font, room) {
+		const W = Math.ceil(layout.width + MARGIN * 2);
+		const H = Math.ceil(layout.height + MARGIN * 2);
+		const smallest = Math.min(...Object.values(font).map((item) => item.size));
+		let scale = 1;
+		if (W > room) scale = Math.max(room / W, 12.1 / smallest, 0.8);
+		else if (document.documentElement.dataset.pvKind === "deck") scale = Math.max(1, Math.min(room / W, 520 / H, 1.8));
+		if (W * scale > room && W * scale - room < 2) scale = room / W;
+		drawing.style.width = `${Math.floor(W * scale)}px`;
 	}
 
 	/** Use a drawing the check baked into the page for this exact spec, if there is one: no layout library, no network. */
@@ -578,8 +632,9 @@
 				await Promise.race([document.fonts.ready, new Promise((resolve) => setTimeout(resolve, 1000))]);
 				const font = fonts();
 				const elk = await loadElk();
-				const { built, layout, issues } = await choose(spec, font, elk, room);
-				drawing = draw(spec, layout, built, font, n);
+				const { built, layout, issues, spots } = await choose(spec, font, elk, room);
+				drawing = draw(spec, layout, built, font, n, spots);
+				fit(drawing, layout, font, room);
 				if (issues.length) host.dataset.pvGraphIssues = JSON.stringify(issues.slice(0, 6));
 				const region = document.createElement("div");
 				region.className = "pv-scroll";

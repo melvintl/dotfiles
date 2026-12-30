@@ -256,10 +256,13 @@
 			root.dataset.pvPrint = "";
 			const heights = PRINT_WIDTHS.map((width) => {
 				root.style.cssText = `${before};width:${width}px !important;min-width:0 !important;max-width:none !important`;
+				// Charts are drawn again for paper when the page prints (chart.js): measure them that way.
+				try { pv.__chartsFor?.(true); } catch {}
 				return Math.ceil(document.body.getBoundingClientRect().height);
 			});
 			delete root.dataset.pvPrint;
 			root.style.cssText = before;
+			try { pv.__chartsFor?.(false); } catch {}
 			scroller()?.scrollTo(0, place);
 			return heights;
 		};

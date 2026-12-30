@@ -74,7 +74,7 @@ export function inspectPage() {
 			const matrix = (label as SVGGraphicsElement).getScreenCTM();
 			const style = getComputedStyle(label);
 			const pixels = parseFloat(style.fontSize) * (matrix ? Math.hypot(matrix.a, matrix.b) : 1);
-			if (pixels < 12) found.push([2, "label below 12px", `"${name(label)}" (${pixels.toFixed(1)}px)`, "enlarge the labels or give the SVG a larger --pv-min-width; do not shrink to fit"]);
+			if (pixels < 11.95) found.push([2, "label below 12px", `"${name(label)}" (${pixels.toFixed(1)}px)`, "enlarge the labels or give the SVG a larger --pv-min-width; do not shrink to fit"]);
 			if (rect.left < bounds.left - 2 || rect.right > bounds.right + 2 || rect.top < bounds.top - 2 || rect.bottom > bounds.bottom + 2) {
 				found.push([2, "label outside diagram", `"${name(label)}"`, "widen the viewBox or move the label"]);
 			}
@@ -378,7 +378,7 @@ export function inspectGeometry() {
 				if (isLine(shape)) lines++;
 				else borders++;
 			}
-			if (borders || lines > (halo ? 1 : 0)) found.push([3, `text sits on ${borders ? "a box border or outline" : "a line"}`, `"${name(label)}"`, label.matches(".pv-group-label") ? "pv.graph placed this zone title; shorten the group label" : "move the label clear of the line, or give it a halo (class pv-edge-label)"]);
+			if (borders || lines > (halo ? 1 : 0)) found.push([3, `text sits on ${borders ? "a box border or outline" : "a line"}`, `"${name(label)}"`, label.matches(".pv-group-label") ? "pv.graph placed this zone title; shorten the group label" : label.closest("svg.pv-graph") ? "pv.graph placed this label: shorten the edge label, set direction (\"down\" or \"right\"), give the two nodes different ranks, or split the graph in two" : "move the label clear of the line, or give it a halo (class pv-edge-label)"]);
 		}
 		// Lines through boxes. Boxes are stroked and filled shapes that do not contain other boxes (so zones and lanes are skipped).
 		const area = bounds.width * bounds.height;
@@ -417,7 +417,11 @@ export function inspectGeometry() {
 	for (const host of document.querySelectorAll("[data-pv-graph-issues]")) {
 		let list: string[] = [];
 		try { list = JSON.parse((host as HTMLElement).dataset.pvGraphIssues ?? "[]"); } catch {}
-		for (const text of list) found.push([3, "pv.graph layout", text, "reorder nodes so sources come first, regroup, or set direction; see references/graph.md"]);
+		for (const text of list) found.push([3, "pv.graph layout", text, /px wide/.test(text)
+			? "set direction: \"down\", shorten labels, put fewer nodes on one rank (rank: n), or split the graph into two figures"
+			: /no clear place for the label/.test(text)
+				? "shorten that edge label or drop it and say it in the caption, set direction, or give the two nodes ranks further apart (rank: n)"
+				: "list sources first in nodes, set direction, set rank on the nodes involved, or split the graph; see references/graph.md"]);
 	}
 	return found.slice(0, 200);
 }

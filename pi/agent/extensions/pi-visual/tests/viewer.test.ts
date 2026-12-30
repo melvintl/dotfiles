@@ -22,6 +22,18 @@ document.getElementById("seen").textContent = pick.value + "/" + pv.store.get("p
 pick.addEventListener("change", () => pv.store.set("choice", pick.value));
 </script>` });
 	const deck = saveVisual(dir, { title: "Four slides", kind: "deck", html: [1, 2, 3, 4].map((n) => `<section class="pv-slide"><h2>Slide ${n}</h2><p>Point ${n}.</p></section>`).join("") });
+	// pv.chart on ordinary awkward data (O2-1, O2-5, O2-6).
+	const charts = saveVisual(dir, { title: "Charts", kind: "dashboard", html: `
+<div class="pv-grid"><figure class="pv-figure span-4" id="h2"><figcaption>Before and after, by endpoint.</figcaption></figure>
+<figure class="pv-figure span-4" id="neg"><figcaption>Profit by quarter.</figcaption></figure>
+<figure class="pv-figure span-4" id="lines"><figcaption>Three series, one colour named.</figcaption></figure></div>
+<script>
+pv.chart("#h2", { type: "hbar", label: "p95 before and after", x: ["POST /checkout", "GET /cart", "GET /prices"], series: [{ name: "before", values: [840, 220, 95] }, { name: "after", values: [310, 64, 22] }], y: { unit: " ms" } });
+pv.chart("#neg", { type: "bar", label: "Profit by quarter", x: ["Q1", "Q2", "Q3", "Q4"], series: [{ name: "profit", values: [120000, -45000, -8000, 210000] }] });
+pv.chart("#lines", { type: "line", label: "Latency", x: ["1", "2", "3", "4"], series: [{ name: "p99", values: [9, 8, 7, 6] }, { name: "p95", values: [5, 4, 4, 3] }, { name: "p50", values: [2, 2, 1, 1], color: "orange" }], marks: [{ x: "3", label: "cache on" }] });
+window.refused = [];
+for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] }], marks: [{ x: "a" }] }, { x: ["a"], series: [{ name: "s", values: [1] }], marks: [{ x: "nope" }] }]) { try { pv.chart(document.createElement("div"), spec); } catch (error) { window.refused.push(error.message); } }
+</script>` });
 	const server = await serve(dir, 0) as Server;
 	const base = `http://localhost:${(server.address() as AddressInfo).port}`;
 	try {
@@ -80,6 +92,34 @@ pick.addEventListener("change", () => pv.store.set("choice", pick.value));
 			check(await tab.eval(`document.getElementById("bar").classList.contains("is-small") && !document.getElementById("present").hidden`), "on a deck the tool bar starts tucked away and offers Present");
 			await tab.goto(`${base}/${deck.name}`, { settle: 600 });
 			check(await tab.pdfPages() === 4, "a deck prints one slide per sheet", await tab.pdfPages());
+
+			// pv.chart, in the page file at 1280px and at 1024px.
+			await tab.goto(`${base}/${charts.name}`, { width: 1280, height: 900, settle: 600 });
+			const drawn = await tab.eval<{ h2: { fills: string[]; values: string[]; legend: string }; neg: { ticks: string[]; clash: boolean }; lines: { strokes: string[]; mark: string }; refused: string[] }>(`(() => {
+				const texts = (sel) => [...document.querySelectorAll(sel)].map((el) => el.textContent);
+				const rect = (el) => el.getBoundingClientRect();
+				const hit = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+				const values = [...document.querySelectorAll("#neg .pv-chart-value")].map(rect);
+				const ticks = [...document.querySelectorAll("#neg .pv-chart-tick")].map(rect);
+				return {
+					h2: { fills: [...new Set([...document.querySelectorAll("#h2 svg rect")].map((el) => el.getAttribute("fill")))], values: texts("#h2 .pv-chart-value"), legend: document.querySelector("#h2 .pv-legend")?.textContent ?? "" },
+					neg: { ticks: texts("#neg .pv-chart-tick"), clash: values.some((v) => ticks.some((t) => hit(v, t))) },
+					lines: { strokes: [...document.querySelectorAll("#lines .pv-chart-line")].map((el) => el.getAttribute("stroke")), mark: texts("#lines .pv-chart-label").join("|") },
+					refused: window.refused,
+				};
+			})()`);
+			check(drawn.h2.fills.length === 2 && drawn.h2.values.length === 6 && drawn.h2.values.includes("310 ms") && /before/.test(drawn.h2.legend) && /after/.test(drawn.h2.legend), "an hbar chart with two series draws both, with every value and a legend", drawn.h2);
+			check(!drawn.neg.ticks.some((tick) => /^-0/.test(tick)) && drawn.neg.ticks.includes("0") && !drawn.neg.clash, "a bar chart with negatives has no \"-0\" tick and no value printed over an x label", drawn.neg);
+			check(new Set(drawn.lines.strokes).size === 3 && drawn.lines.strokes[2] === "var(--orange)", "series without a colour skip the colour another series named", drawn.lines.strokes);
+			check(drawn.lines.mark.includes("cache on") && drawn.refused.length === 2 && /takes y/.test(drawn.refused[0]) && /not one of the x labels/.test(drawn.refused[1]), "marks: [{ x }] marks an event on the x axis, and a mark that cannot be drawn is refused", drawn);
+			await tab.goto(`${base}/${charts.name}`, { width: 1024, height: 800, settle: 600 });
+			const small = await tab.eval<number>(`Math.min(...[...document.querySelectorAll("svg.pv-chart text")].map((el) => parseFloat(getComputedStyle(el).fontSize) * (el.ownerSVGElement.getBoundingClientRect().width / el.ownerSVGElement.viewBox.baseVal.width)))`);
+			check(small >= 12, `chart text in a narrow tile at 1024px is drawn at ${small.toFixed(1)}px (12px or more)`);
+			// Printing draws charts for the paper, not the screen drawing scaled down.
+			await tab.goto(`${base}/${charts.name}`, { width: 1280, height: 900, settle: 600 });
+			const screenWidth = await tab.eval<number>(`document.querySelector("#neg svg").viewBox.baseVal.width`);
+			const paper = await tab.eval<{ width: number; after: number }>(`(() => { dispatchEvent(new Event("beforeprint")); const width = document.querySelector("#neg svg").viewBox.baseVal.width; dispatchEvent(new Event("afterprint")); return { width, after: document.querySelector("#neg svg").viewBox.baseVal.width }; })()`);
+			check(paper.width <= 718 && paper.after === screenWidth, "for printing, a chart is drawn again at the paper's width and back afterwards", { screenWidth, ...paper });
 			return true;
 		});
 		if (!ran) {

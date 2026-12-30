@@ -56,7 +56,7 @@ export const COMPONENT_CSS = `
 .pv-group-label { fill: var(--soft); font: 700 13px var(--sans); letter-spacing: .08em; text-transform: uppercase; paint-order: stroke; stroke: var(--bg); stroke-width: 6; stroke-linejoin: round; }
 .pv-dot { fill: var(--soft); }
 .pv-node-detail { fill: none; stroke: var(--soft); stroke-width: 1.5; }
-.pv-graph { display: block; height: auto; }
+.pv-graph { display: block; height: auto; margin-inline: auto; }
 .pv-graph .is-dim { opacity: .2; }
 .pv-graph .is-selectable { cursor: pointer; }
 .pv-graph .is-selectable:focus-visible { outline: none; }
@@ -120,7 +120,7 @@ pre.mermaid { background: transparent; padding: 0; margin: 0; border-radius: 0; 
 .pv-table th:last-child, .pv-table td:last-child { padding-right: 0; }
 .pv-table .num { text-align: right; font-variant-numeric: tabular-nums; }
 /* pv.chart */
-.pv-chart { display: block; height: auto; }
+.pv-chart { display: block; height: auto; max-width: 100%; }
 .pv-chart-grid { stroke: var(--line); stroke-width: 1; }
 .pv-chart-axis { stroke: var(--soft); stroke-width: 1.5; fill: none; }
 .pv-chart-tick { fill: var(--soft); font: 14px var(--sans); font-variant-numeric: tabular-nums; }

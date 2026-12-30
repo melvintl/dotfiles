@@ -1,0 +1,11 @@
+<!-- title: A graph too wide to fit | summary: Twelve stages forced left to right. -->
+<p class="pv-lead"><strong>Twelve stages in one row.</strong> The drawing cannot fit a 1280px screen.</p>
+<figure class="pv-figure" id="row"><figcaption>Each stage hands its output to the next.</figcaption></figure>
+<script>
+pv.graph("#row", {
+  label: "Twelve stages run one after another from intake to archive.",
+  direction: "right",
+  nodes: ["Intake queue", "Schema check", "Deduplicate", "Enrich with profile", "Score for fraud", "Hold for review", "Price the order", "Reserve stock", "Charge the card", "Print the label", "Hand to courier", "Archive record"].map((label, i) => ({ id: "s" + i, label, note: "stage " + (i + 1) })),
+  edges: Array.from({ length: 11 }, (_, i) => ({ from: "s" + i, to: "s" + (i + 1) }))
+});
+</script>
