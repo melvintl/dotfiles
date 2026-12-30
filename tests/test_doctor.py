@@ -223,6 +223,18 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("ok: tmux 3.5a", self.doctor())
         self.assertIn("ok: fzf 0.48.0+build.1", self.doctor())
 
+    def test_nvim_probe_does_not_create_its_log(self):
+        # Real Neovim opens its log even for --version; doctor() asserts that
+        # HOME is unchanged, so this stub fails the run if the log is not
+        # redirected.
+        (self.tools / "nvim").write_text(
+            "#!/bin/sh\n"
+            '[ "${NVIM_LOG_FILE-}" = /dev/null ] || : > "$HOME/nvim.log"\n'
+            "echo 'NVIM v0.12.0'\n"
+        )
+        (self.tools / "nvim").chmod(0o755)
+        self.assertIn("ok: nvim 0.12.0 (", self.doctor())
+
     def test_all_probes_fail_without_stopping(self):
         for cmd, raw in (("nvim", "NVIM v0.12.0"), ("tmux", "tmux 3.3a"),
                          ("fzf", "0.48.0"), ("tree-sitter", "tree-sitter 0.26.1"),

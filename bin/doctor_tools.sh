@@ -38,7 +38,9 @@ doctor_version() {
   # Parse stdout only: loader warnings on stderr must not hide a valid
   # version. A failed probe is still unverified even with plausible stdout.
   # Never start an editor/server or source shell code.
-  if ! output=$("$cmd" "$flag" 2>/dev/null); then
+  # Even `nvim --version` opens its log, creating ~/.local/state/nvim/nvim.log
+  # in a HOME that has none; NVIM_LOG_FILE keeps doctor read-only.
+  if ! output=$(NVIM_LOG_FILE=/dev/null "$cmd" "$flag" 2>/dev/null); then
     report warn "$cmd version probe failed ($requirement); check $cmd $flag and PATH; $hint"
     return 0
   fi
