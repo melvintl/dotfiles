@@ -63,8 +63,14 @@ text does not wrap itself. Ids are unique per page.
 - `pv.chart(target, spec)`: `type` "line", "bar" or "hbar"; `x` labels; `series:
   [{name, values, color?, dashed?}]` (values are numbers, `null` for a gap; `color` is a
   token name such as "orange"); `y: {label, min, max, unit, format}`; `marks: [{y,
-  label}]`; `label` (what the chart shows, for screen readers); `height`. Draws at the
-  figure's real width, so text stays 14px; also writes the numbers as a hidden table.
+  label}]` for a threshold and `[{x, label}]` for an event at one of the `x` labels;
+  `label` (what the chart shows, for screen readers); `height`. Every series is drawn
+  in all three types: lines are named at their right end, grouped bars (`bar` or
+  `hbar` with several series) get a legend. A series without `color` takes one no
+  other series named. Use `hbar` for named categories; under a `bar` chart only
+  short or sequential labels fit, and names that do not fit are reported. Draws at
+  the figure's real width, so text stays 14px on screen and on paper; also writes
+  the numbers as a hidden table.
 - `pv.file(name)`, `pv.json(name)`, `pv.csv(name)`: text files attached with `files`.
   `pv.csv` returns an array of objects keyed by the header row; values are strings.
 - `pv.store.get(key, fallback)`, `.set(key, value)`, `.remove(key)`, `.clear()`:

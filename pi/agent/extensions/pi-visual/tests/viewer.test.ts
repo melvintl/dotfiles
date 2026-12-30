@@ -21,6 +21,8 @@ pick.value = pv.store.get("choice", "one");
 document.getElementById("seen").textContent = pick.value + "/" + pv.store.get("probe", "none");
 pick.addEventListener("change", () => pv.store.set("choice", pick.value));
 </script>` });
+	// Blocks that must stay whole leave a gap at the foot of each sheet: 12 blocks of 400px are 6 sheets, not 5.
+	const gaps = saveVisual(dir, { title: "Blocks kept whole", kind: "document", html: `<p class="pv-lead">Lead.</p>${Array.from({ length: 12 }, (_, i) => `<pre style="height:400px">block ${i + 1}</pre>`).join("")}<p id="end">The last line.</p>` });
 	const deck = saveVisual(dir, { title: "Four slides", kind: "deck", html: [1, 2, 3, 4].map((n) => `<section class="pv-slide"><h2>Slide ${n}</h2><p>Point ${n}.</p></section>`).join("") });
 	// pv.chart on ordinary awkward data (O2-1, O2-5, O2-6).
 	const charts = saveVisual(dir, { title: "Charts", kind: "dashboard", html: `
@@ -56,6 +58,13 @@ for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] 
 			await tab.goto(`${base}/${report.id}`, { settle: 1500 });
 			const framed = await tab.pdfPages();
 			check(direct >= 3 && framed === direct, "printing the viewer gives the same number of sheets as printing the page file", { direct, framed });
+
+			await tab.goto(`${base}/${gaps.name}`, { settle: 800 });
+			const gapsDirect = await tab.pdfPages();
+			await tab.goto(`${base}/${gaps.id}`, { settle: 1500 });
+			const gapsFramed = await tab.pdfPages();
+			check(gapsDirect >= 6 && gapsFramed === gapsDirect, "and when blocks kept whole leave gaps at page ends, the viewer still prints every sheet", { gapsDirect, gapsFramed });
+			await tab.goto(`${base}/${report.id}`, { settle: 1500 });
 
 			// A live reload keeps the reader's place, by what they were reading.
 			await tab.frame(report.name, `document.getElementById("p40").scrollIntoView(); document.scrollingElement.scrollBy(0, -80)`);

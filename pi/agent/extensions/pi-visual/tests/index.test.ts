@@ -81,7 +81,7 @@ export async function run(): Promise<void> {
 		const diskHtml = readFileSync(fromDisk.details.file, "utf8");
 		check(diskHtml.includes("Mon,101") && diskHtml.includes("pv.chart("), "render_ui takes the body and its data from files, relative to the session's directory");
 		if (browser) check(fromDisk.details.visualCheck.issues.length === 0 && fromDisk.details.visualCheck.selfContained, "and that page (pv.csv + pv.chart) checks clean and self-contained", fromDisk.details.visualCheck.issues);
-		await rejects(() => call("render_ui", { title: "Secret", file: join(process.env.HOME ?? "/root", ".ssh", "id_ed25519") }), /credential or private/, "render_ui will not read a credential as a page body");
+		await rejects(() => call("render_ui", { title: "Secret", file: (() => { const key = join(cwd, "made-up-key.pem"); writeFileSync(key, "not a real key\n"); return key; })() }), /credential or private/, "render_ui will not read a credential as a page body");
 
 		const listed = await call("list_ui", {});
 		check(textOf(listed).startsWith("2 pages") && textOf(listed).includes(`${id}  "Tool page"  v2 · document`) && textOf(listed).includes("A page from the test."), "list_ui lists pages with id, version and summary", textOf(listed));
@@ -180,6 +180,15 @@ export async function run(): Promise<void> {
 			column = Number(more[1]);
 		}
 		check(rebuilt === `<script>const rows = ${row};</script>`, "following column: returns the long line whole, piece by piece", rebuilt.length);
+		// A2-6, P2-5: the index picture is taken whenever the check runs, and follows the page.
+		if (big.details.visualCheck.status === "checked") {
+			const thumbFile = join(dir, "_pv", big.details.id, "thumb.png");
+			const first = existsSync(thumbFile) ? readFileSync(thumbFile) : undefined;
+			await call("edit_ui", { page: big.details.id, base_version: 1, edits: [{ old_text: '<p class="pv-lead">Before.</p>', new_text: '<h2>A different first screen</h2><p class="pv-lead">Changed.</p>' }], captures: "none" });
+			check(first !== undefined && !readFileSync(thumbFile).equals(first), "a page published with captures: \"none\" has an index thumbnail, and an edit with captures: \"none\" renews it");
+			const edited = await call("edit_ui", { page: big.details.id, base_version: 2, edits: [{ old_text: "Changed.", new_text: "Changed again." }] });
+			check(edited.content.filter((part) => part.type === "image").length === 1 && !/figures-only images/.test(textOf(edited)), "edit_ui returns one image by default and does not point at images it did not send", textOf(edited).slice(-300));
+		}
 		await call("delete_ui", { page: big.details.id });
 
 		const csv1 = join(cwd, "numbers.csv");

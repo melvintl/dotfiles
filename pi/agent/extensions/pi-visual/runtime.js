@@ -248,31 +248,45 @@
 		// height when the reader prints the viewer itself (see viewer.ts). Measured by applying the print
 		// rules for an instant; nothing is painted in between.
 		const PRINT_WIDTHS = kind === "deck" ? [940, 980] : [718, 739];
+		// The page area of A4 and of US Letter at the browser's default margins, in CSS pixels.
+		const PAPERS = kind === "deck" ? [] : [[718, 1047], [739, 979]];
 		let lastPrint = "";
 		const printHeights = () => {
 			const root = document.documentElement;
 			const before = root.style.cssText;
+			const bodyBefore = document.body.style.cssText;
 			const place = scroller()?.scrollTop ?? 0;
 			root.dataset.pvPrint = "";
+			const sized = (width) => { root.style.cssText = `${before};width:${width}px !important;min-width:0 !important;max-width:none !important`; };
 			const heights = PRINT_WIDTHS.map((width) => {
-				root.style.cssText = `${before};width:${width}px !important;min-width:0 !important;max-width:none !important`;
+				sized(width);
 				// Charts are drawn again for paper when the page prints (chart.js): measure them that way.
 				try { pv.__chartsFor?.(true); } catch {}
 				return Math.ceil(document.body.getBoundingClientRect().height);
+			});
+			// How many sheets the page takes: laid out in columns the size of a sheet, the browser breaks it
+			// as it does for paper (blocks kept whole leave gaps), and the columns are counted. A printed
+			// frame is as tall as its pages, gaps included; its unbroken height would cut off the end.
+			const pages = PAPERS.map(([width, sheet]) => {
+				sized(width);
+				document.body.style.cssText = `${bodyBefore};width:${width}px !important;height:${sheet}px !important;min-height:0 !important;max-height:none !important;margin:0 !important;columns:${width}px 1 !important;column-gap:0 !important;column-fill:auto !important;overflow:visible !important`;
+				const count = Math.max(1, Math.ceil((document.body.scrollWidth - 2) / width));
+				document.body.style.cssText = bodyBefore;
+				return count;
 			});
 			delete root.dataset.pvPrint;
 			root.style.cssText = before;
 			try { pv.__chartsFor?.(false); } catch {}
 			scroller()?.scrollTo(0, place);
-			return heights;
+			return { heights, pages };
 		};
 		const height = () => {
-			let heights = [0, 0];
-			try { heights = printHeights(); } catch {}
-			const key = heights.join(",");
+			let measured = { heights: [0, 0], pages: [] };
+			try { measured = printHeights(); } catch {}
+			const key = JSON.stringify(measured);
 			if (key === lastPrint) return;
 			lastPrint = key;
-			post({ type: "pv-height", height: document.documentElement.scrollHeight, print: { widths: PRINT_WIDTHS, heights } });
+			post({ type: "pv-height", height: document.documentElement.scrollHeight, print: { widths: PRINT_WIDTHS, heights: measured.heights, pages: measured.pages } });
 		};
 		let heightTimer;
 		const heightSoon = () => { clearTimeout(heightTimer); heightTimer = setTimeout(height, 250); };

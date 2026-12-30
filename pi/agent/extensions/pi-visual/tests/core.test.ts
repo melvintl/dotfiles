@@ -137,7 +137,7 @@ export async function run(): Promise<void> {
 	await rejects(() => saveVisual(dir, { title: "x", html: '<img src="pv-file:missing.png">' }), /pv-file:missing\.png.*no such file is attached/s, "a reference to a file that was not attached is an error");
 	await rejects(() => saveVisual(dir, { title: "x", html: "<p>x</p>", files: [{ path: join(data, "nope.csv") }] }), /cannot read/, "a missing file is an error and no page is left behind");
 	check(!listVisuals(dir).some((item) => item.title === "x"), "a failed publish leaves no page");
-	for (const secret of [join(homedir(), ".ssh", "id_ed25519"), join(homedir(), ".zshrc.local"), "/work/.env", "/work/server.pem", join(homedir(), ".pi", "agent", "auth.json"), join(homedir(), ".config", "gh", "hosts.yml")]) {
+	for (const secret of [join(homedir(), ".ssh", "pi-visual-test-no-such-key"), join(homedir(), ".zshrc.local"), "/work/.env", "/work/server.pem", join(homedir(), ".pi", "agent", "pi-visual-test", "auth.json"), join(homedir(), ".config", "gh", "hosts.yml")]) {
 		await rejects(() => refuseSecretPath(secret), /credential or private/, `refuses to attach ${secret.replace(homedir(), "~")}`);
 	}
 	let fine = "";
@@ -234,6 +234,11 @@ export async function run(): Promise<void> {
 	saveVisual(r2Rank, { title: "Cache design review of Q3", html: "<p>x</p>" }, new Date("2026-03-01T10:00:00"));
 	check(findVisuals(r2Rank, { query: "cache design" }).map((page) => page.title).join(" | ") === "Cache design | Cache design review of Q3 | Queue notes", "search puts the exact title first, then titles containing the words, then other matches", findVisuals(r2Rank, { query: "cache design" }).map((page) => page.title));
 	check(findVisuals(r2Rank, {})[0].title === "Cache design review of Q3", "without a query the newest is first");
+	saveVisual(r2Rank, { title: "Cache miss path 7", html: "<p>x</p>" }, new Date("2026-01-05T10:00:00"));
+	saveVisual(r2Rank, { title: "Cache miss path 47", html: "<p>x</p>" }, new Date("2026-04-05T10:00:00"));
+	check(findVisuals(r2Rank, { query: "cache miss 7" })[0].title === "Cache miss path 7", "a whole-word title match (\"7\") ranks before a part-word one (\"47\"), however old");
+	const rankIndex = readFileSync(join(r2Rank, "index.html"), "utf8");
+	check(/class="thumb is-blank"[^>]*><b>C<\/b><span>explainer<\/span>/.test(rankIndex), "a page with no thumbnail shows its first letter and kind in the index, not an empty box");
 
 	// P2-4: the trash can be listed and a page brought r2Back.
 	const binned = deleteVisual(r2Rank, "Queue notes");

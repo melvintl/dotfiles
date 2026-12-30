@@ -9,12 +9,12 @@ can leave notes on it in the browser and the agent receives them.
 
 | Tool | What it does |
 |---|---|
-| `render_ui` | Publish a new page from a body (`html`, or `file` on disk), or the next version of an existing one (`page` + `base_version`). Takes `kind`, `summary`, `files`, `captures` |
-| `edit_ui` | Publish the next version by exact-string replacements in the body source. All edits apply or none do |
-| `read_ui` | Return a page's state (version, history, files, last check, open notes) and its body source |
-| `list_ui` | Find pages by words, project or session |
-| `delete_ui` | Move a page to the trash (`_pv/.trash`, kept 30 days). Permission: ask |
-| `feedback_ui` | List the reader's notes; mark them resolved with a reply |
+| `render_ui` | Publish a new page from a body (`html`, or `file` on disk), or the next version of an existing one (`page` + `base_version`). Takes `kind`, `summary`, `files`, `remove_files`, `captures`; `restore_version` publishes an earlier version again. `title` is needed only for a new page |
+| `edit_ui` | Publish the next version by exact-string replacements in the body source. All edits apply or none do. Returns one image (the first screen) unless `captures: "all"` |
+| `read_ui` | Return a page's state (version, history, files, last check, open notes) and its body source, at most 60,000 characters a call (`offset`, `limit`, and `column` inside one long line) |
+| `list_ui` | Find pages by words, project or session; title matches come first |
+| `delete_ui` | Move a page to the trash (`_pv/.trash`, kept 30 days; `/visuals restore` brings it back). Needs the exact id. Permission: ask |
+| `feedback_ui` | List the reader's open notes on this session's and this project's pages; mark them resolved with a reply |
 
 A change must name the version it was based on (`base_version`). If the page has
 moved on, the call is refused and names the live version, so two sessions cannot
@@ -22,7 +22,9 @@ overwrite each other. `render_ui` and `edit_ui` return the URL, the id and versi
 the browser-check report and images.
 
 Commands: `/visuals` (this session's pages and the index URL), `/visuals open
-[words]`, `/visuals rm <words>`, `/visuals stop` (stop the page server).
+[words]`, `/visuals rm <words>`, `/visuals restore [words]` (list the trash, or
+bring a deleted page back at its old address), `/visuals stop` (stop the page
+server).
 
 ## Files
 
@@ -48,9 +50,12 @@ Commands: `/visuals` (this session's pages and the index URL), `/visuals open
   <id>.html                         the live version: one self-contained file
   _pv/<id>/meta.json                title, kind, versions, origin (cwd, project, session), last check
   _pv/<id>/vN.body.html             the body source of every version (what read_ui and edit_ui use)
-  _pv/<id>/vN.html                  rendered files of superseded versions (the last 20)
-  _pv/<id>/files/                   files attached with `files`
+  _pv/<id>/vN.html                  rendered files of superseded versions (the last 20), with attached
+                                    files replaced by references to blobs/ and put back when served
+  _pv/<id>/blobs/<hash>             attached files, stored once by content; meta.json records which
+                                    version carried which (so an old version reads with its own data)
   _pv/<id>/notes.json, thumb.png, captures/
+  _pv/sessions/<key>.json           one per running pi session (project, session id), refreshed every few seconds
   _pv/notes.log                     one line per note, watched by sessions
   _pv/.trash/, _pv/.cache/, _pv/server.log
 ```
@@ -68,14 +73,18 @@ check says so.
 
 The server binds `127.0.0.1` and normally runs as a small detached process
 (`server-main.ts`), so links keep working after the pi session exits. Sessions
-share it; a session with newer code replaces it; it exits after 72 idle hours
-(`PI_VISUAL_IDLE_HOURS`) or on `/visuals stop`. If it cannot start, the session
-serves in-process and the tool result says the links stop with the session.
+share it; a session with newer code replaces it (a session still running older
+code leaves a newer server alone and is told to `/reload`). It runs until
+`/visuals stop` or a restart of the machine; the next pi session starts it
+again. Set `PI_VISUAL_IDLE_HOURS` to make it exit after that many idle hours.
+It gets only the `PI_VISUAL_*` variables and `PATH`, not the session's
+environment. If it cannot start, or `PI_VISUAL_DAEMON=0`, the session serves
+in-process and the tool result says the links stop with the session.
 
 | Path | Serves |
 |---|---|
 | `/` | The index: thumbnails, filter box, project filter, pin and delete, grouped by day |
-| `/<id>` | The viewer: the page in a frame, with notes, version picker, print, and reload on new versions |
+| `/<id>` | The viewer: the page in a frame, with notes, version picker, print, and reload on new versions. Printing it (the button, Cmd/Ctrl+P or the browser's menu) prints the page, every sheet. A reload or a new version keeps `pv.store` data and the reader's place. Keys go to the page, so a deck's arrows work at once; on a deck or mock the bar starts tucked into the corner, and Present (or F) shows the page full screen |
 | `/<id>.html`, `?v=N` | The page file, or a kept older version |
 | `/api/health`, `/api/pages`, `/api/page`, `/api/events` | Read API for the index and viewer (server-sent events for live reload) |
 | `/api/notes`, `/api/pin`, `/api/delete` | Write API |
@@ -96,9 +105,13 @@ Isolation and access:
 
 **Notes.** In the viewer, "Add note" and a click on any part of the page opens a
 note box; the note is stored with what was pointed at (selector, quoted text,
-nearest heading) and the version. The session that made the page watches
-`_pv/notes.log` and receives the note as a message that starts a turn; open
-notes are also repeated in the next tool result for that page. The agent
+nearest heading) and the version. A note goes to the pi session that made the
+page if it is running, as a message that starts a turn; otherwise to a session
+running in the same project; otherwise it waits, and the next session that
+starts in that project is shown it (nothing runs until the user prompts). The
+viewer says which of these happened ("handed to a pi session", "on its way",
+"waiting: no pi session is running for this project"). Open notes are also
+repeated in the next tool result for that page, and `feedback_ui()` lists them. The agent
 answers by changing the page and calling `feedback_ui` with `resolve`; the
 reply shows next to the note.
 
@@ -115,7 +128,7 @@ reply shows next to the note.
 | `PI_VISUAL_BROWSER` | Auto-detected Chrome/Chromium | Browser for the check |
 | `PI_VISUAL_CHECK` | on | `0` skips the browser check |
 | `PI_VISUAL_DAEMON` | on | `0` serves from the pi session instead of a detached process |
-| `PI_VISUAL_IDLE_HOURS` | `72` | Idle time after which the detached server exits; `0` never |
+| `PI_VISUAL_IDLE_HOURS` | `0` | Idle hours after which the detached server exits; `0` (default) never |
 
 To read pages from another machine, front the port with `tailscale serve --bg
 4178` and set `PI_VISUAL_URL` to the address it prints. Do not bind to `0.0.0.0`.
@@ -155,9 +168,10 @@ The report lists issues most serious first, folds repeats into one line with a
 count, names the element, and gives the fix. Everything the check found is in
 the text the model reads. Images: the first screen as the reader sees it, the
 whole page in slices, "figures only" slices for explainers (prose hidden), and
-the 1024px light view; `captures: "first"` or `"none"` returns fewer. They are
-kept in `_pv/<id>/captures/` (replaced on the next check), and the first screen
-becomes the index thumbnail.
+the 1024px light view; `captures: "first"` (the default for `edit_ui`) or
+`"none"` returns fewer. They are kept in `_pv/<id>/captures/` (replaced on the
+next check). The index thumbnail is taken on every check, whatever `captures`
+says.
 
 Whenever a browser ran there is a report: a page that loops forever, opens a
 dialog, navigates away or uses `localStorage` gets an issue saying so, not a

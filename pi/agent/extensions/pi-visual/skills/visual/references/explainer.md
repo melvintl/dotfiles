@@ -46,7 +46,7 @@ Choose by what must become clear, not by tool. Do not add chart types for variet
 | How an artifact carries information | Annotated specimen: UI, code, record, message | HTML or inline SVG with callouts |
 | What may cross a boundary | Zones and permitted crossings | `pv.graph` with `groups` |
 | Cross-links in a network | Layered map with selection | `pv.graph` with `explore`; peers: `networks.md` |
-| A mechanism understood by adjusting input | Controls feeding one model and its drawing | Plain JS + SVG (`templates/system.html`) |
+| A mechanism understood by adjusting input | Controls feeding one model and its drawing | Plain JS + SVG (`templates/tool.html` for the controls and state, with your own drawing) |
 
 For any node-link picture start with `pv.graph`: you give nodes, edges and zones, it does
 the layout. Hand-placed SVG is for pictures where position carries meaning (scales,

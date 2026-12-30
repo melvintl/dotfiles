@@ -183,9 +183,8 @@ function sourceLines(text: string, page: string): string {
 	const lines = page.split("\n");
 	const main = lines.indexOf("<main>");
 	if (main < 0) return text;
-	return text.replace(/(?:at )?(?:\S*\()?file:\/\/[^\s)]*\.html:(\d+):\d+\)?/g, (_all, at: string) => {
-		const line = Number(at);
-		if (line <= main + 1) return "in the page shell";
+	const where = (line: number): string => {
+		if (line <= main + 1) return "";
 		let extra = 0;
 		for (let i = main + 1; i < line - 1 && i < lines.length; i++) {
 			if (!lines[i].includes("<script data-pv-src=")) continue;
@@ -196,7 +195,15 @@ function sourceLines(text: string, page: string): string {
 			i = end;
 		}
 		return `at line ${line - main - 1 - extra} of the body source`;
-	}).replace(/\n\s+(?=at line|in the page shell|inside the library)/g, " ");
+	};
+	// A stack trace: keep the message and say where the page's own code was, not the frames inside the shell.
+	const [message, ...rest] = text.split("\n");
+	const frames = rest.filter((line) => /^\s+at /.test(line));
+	if (frames.length) {
+		const spots = frames.map((frame) => /\.html:(\d+):\d+/.exec(frame)).map((match) => (match ? where(Number(match[1])) : "")).filter(Boolean);
+		return spots.length ? `${message} (${spots[0]})` : message;
+	}
+	return text.replace(/\(?file:\/\/[^\s)]*\.html:(\d+):\d+\)?/g, (_all, at: string) => where(Number(at)) || "in the page shell");
 }
 
 /** Runtime errors as findings. Console lines the check's own guard wrote become specific findings. */
@@ -209,7 +216,7 @@ function runtimeFindings(errors: string[], page = ""): Finding[] {
 			const blocked = blockedFinding(error);
 			if (blocked) { explained.add(blocked[2]); found.push(blocked); continue; }
 			const split = /^(JavaScript|console|browser): ([\s\S]*)$/.exec(error);
-			found.push([0, split?.[1] ?? "error", sourceLines(split?.[2] ?? error, page)]);
+			found.push([0, split?.[1] ?? "error", sourceLines(split?.[2] ?? error, page).slice(0, 400)]);
 			continue;
 		}
 		const [, what, detail] = guard;
@@ -409,7 +416,7 @@ export async function checkVisual(file: string, signal?: AbortSignal, options: C
 					else item.resolve(reply.result);
 				} else if (reply.method === "Runtime.exceptionThrown") {
 					const detail = reply.params.exceptionDetails;
-					errors.add(`JavaScript: ${String(detail.exception?.description ?? detail.text).slice(0, 300)}`);
+					errors.add(`JavaScript: ${String(detail.exception?.description ?? detail.text).slice(0, 2000)}`);
 				} else if (reply.method === "Runtime.consoleAPICalled" && reply.params.type === "error") {
 					errors.add(`console: ${reply.params.args.map((arg: any) => arg.value ?? arg.description ?? "error").join(" ").slice(0, 400)}`);
 				} else if (reply.method === "Log.entryAdded" && reply.params.entry.level === "error") {

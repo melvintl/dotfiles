@@ -72,18 +72,26 @@ charts. Both are saved into the file and need no network.
    for anything smaller than a rewrite; `render_ui` with `page` and `base_version` to
    replace the body. Never publish a second page to fix the first. If a call is refused
    as stale, someone published in between: `read_ui`, then redo the change on that
-   version. Pass `captures: "first"` on a small follow-up edit.
+   version. `edit_ui` returns one image of the first screen; pass `captures: "all"`
+   when the change is below the first screen or touches a figure. `render_ui` with
+   `page` needs no `title` (omit it to keep the page's). `remove_files: [name]` drops
+   an attached file; `render_ui({page, base_version, restore_version: N})` publishes
+   version N again.
 4. **Hand over** the URL and at most two lines. Say so if the check was skipped; a
    skipped check is not browser verification. The check does not operate controls or
    judge whether the facts are right.
 
 Later: `read_ui` returns a page's source and state (use it before editing a page that is
 no longer in context); `list_ui` finds earlier pages, so update one rather than publish
-a near-duplicate; `delete_ui` only when the user asks.
+a near-duplicate; `delete_ui` only when the user asks (it needs the exact id; the
+user can undo it with `/visuals restore`). `read_ui` returns at most 60,000 characters
+and says how to continue (`offset`, and `column` inside one very long line).
 
 **Reader notes.** The user can pin a note to any part of a page in the browser. Notes
 arrive as a message and are repeated in the next `render_ui`/`edit_ui`/`read_ui`
-result. Treat them as the user's instructions about that page: change the page, then
+result. A note on a page made by an earlier session in this project comes to you too
+(at session start, or as it is written if that session has ended): `read_ui` the page
+first. `feedback_ui()` lists every open note on this session's and this project's pages. Treat them as the user's instructions about that page: change the page, then
 call `feedback_ui({page, resolve: [{id, reply}]})` with one line per note saying what
 you did.
 

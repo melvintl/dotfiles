@@ -124,7 +124,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 32px 0; }
 .pv-top { display: inline-block; margin-top: 40px; color: var(--soft); font-size: .85rem; }
 ${printCss(`
 	body { max-width: none; padding: 0; overflow: visible; font-size: 11pt; }
-	header.pv .pv-nav, .pv-toc, .pv-top { display: none; }
+	header.pv .pv-nav, header.pv .pv-nav a, .pv-toc, .pv-top { display: none; }
 	a { color: inherit; }
 	h2, h3, h4 { break-after: avoid; }
 	table, pre, .pv-kpi, .pv-callout, blockquote, li { break-inside: avoid; }

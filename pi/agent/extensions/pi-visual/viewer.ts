@@ -61,7 +61,14 @@ iframe:fullscreen { background: var(--bg); }
 @media print {
 	#bar, #panel, #composer, #banner, #status { display: none !important; }
 	html, body { height: auto; background: #fff; }
-	iframe { position: static; display: block; width: 100%; height: calc(var(--pv-print-a, 1000) * 1px + (100vw - var(--pv-print-w, 718) * 1px) * var(--pv-print-k, 0)); background: #fff; }
+	html, body { margin: 0; padding: 0; }
+	iframe { position: static; display: block; width: 100%; border: 0; background: #fff;
+		/* Whole sheets when the page said how many it takes on this paper (US Letter here, A4 below; 100vh is one
+		   sheet's page area); otherwise its unbroken height at this width. */
+		height: max(calc(var(--pv-print-a, 1000) * 1px + (100vw - var(--pv-print-w, 718) * 1px) * var(--pv-print-k, 0)), calc(var(--pv-pages-letter, 0) * 100vh - 2px)); }
+}
+@media print and (max-width: 728px) {
+	iframe { height: max(calc(var(--pv-print-a, 1000) * 1px + (100vw - var(--pv-print-w, 718) * 1px) * var(--pv-print-k, 0)), calc(var(--pv-pages-a4, 0) * 100vh - 2px)); }
 }
 `;
 
@@ -216,6 +223,9 @@ const VIEWER_JS = String.raw`
 				root.setProperty("--pv-print-a", String(h1 + 2));
 				root.setProperty("--pv-print-w", String(w1));
 				root.setProperty("--pv-print-k", String((h2 - h1) / (w2 - w1)));
+				const pages = print.pages || [];
+				root.setProperty("--pv-pages-a4", String(Number(pages[0]) || 0));
+				root.setProperty("--pv-pages-letter", String(Number(pages[1]) || 0));
 			}
 		}
 		else if (message.type === "pv-store") { try { const text = JSON.stringify(message.data); if (text.length <= 2000000) localStorage.setItem(storeKey, text); } catch {} }

@@ -62,7 +62,7 @@ there offline and on first paint.
 | `kinds` | `{ name: { label, color?, dashed?, undirected? } }`: edge types, shown in a legend |
 | `direction` | `"right"` or `"down"` (also `"left"`, `"up"`). Omit it and the better of the two is chosen for the room the figure has |
 | `explore` | `true`: clicking or pressing Enter on a node keeps it, its neighbours and their edges; the rest dims. A line above the drawing says so and has a "Show all" button. Use for maps with more than about 12 nodes |
-| `edgeLabels` | `"center"` reserves a layer for each edge label (rarely needed); by default labels sit on a straight stretch of their edge |
+| `edgeLabels` | `"center"` reserves a layer for each edge label (rarely needed); by default each label is set beside a stretch of its own edge, clear of every line and box |
 | `align` | `"center"` centres node text (good for short names in trees) |
 | `nodeWidth`, `edgeLabelWidth`, `layerGap`, `nodeGap` | Rarely needed size tweaks |
 

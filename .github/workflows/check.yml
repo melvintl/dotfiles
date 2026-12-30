@@ -43,7 +43,8 @@ jobs:
 
   pi-visual:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # The suite drives a real browser through about 150 pages: 3 to 6 minutes on a laptop.
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@v4

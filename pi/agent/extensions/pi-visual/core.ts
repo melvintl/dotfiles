@@ -556,7 +556,10 @@ export function findVisuals(dir: string, { query, project, session, limit }: Que
 		const hay = `${page.id} ${title} ${page.summary ?? ""} ${page.project ?? ""} ${page.kind}`.toLowerCase();
 		if (!words.every((word) => hay.includes(word))) continue;
 		const titleWords = title.split(/[^\p{L}\p{N}]+/u);
-		const rank = !words.length ? 0 : title === phrase ? 0 : title.includes(phrase) && words.every((word) => titleWords.includes(word)) ? 1 : title.includes(phrase) ? 2 : words.every((word) => title.includes(word)) ? 3 : 4;
+		// Exact title; the phrase in the title; every word a whole word of the title ("7" is not in "47");
+		// every word somewhere in the title; a match through the summary, project, kind or id.
+		const whole = words.every((word) => titleWords.includes(word));
+		const rank = !words.length || title === phrase ? 0 : title.includes(phrase) && whole ? 1 : whole ? 2 : title.includes(phrase) ? 3 : words.every((word) => title.includes(word)) ? 4 : 5;
 		ranked.push([rank, page]);
 	}
 	// Pinned pages lead only when nothing was asked for.
@@ -1077,6 +1080,10 @@ li { display: grid; grid-template-columns: 168px minmax(0, 1fr) auto; gap: 16px;
 li[hidden], section[hidden] { display: none; }
 .thumb { display: block; width: 168px; aspect-ratio: 16 / 10; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--panel); }
 .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top left; }
+/* No picture yet (the check did not run): the page's kind and first letter instead of an empty box. */
+.thumb.is-blank { display: grid; place-items: center; align-content: center; gap: 2px; text-decoration: none; color: var(--soft); }
+.thumb.is-blank b { font-size: 34px; line-height: 1; color: var(--fg); }
+.thumb.is-blank span { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
 .title { font-size: 1.05rem; color: var(--strong); text-decoration: none; font-weight: 600; }
 .title:hover { text-decoration: underline; }
 li p { color: var(--soft); margin: 4px 0; max-width: 80ch; }
@@ -1164,8 +1171,10 @@ function indexHtml(pages: PageMeta[]): string {
 			page.project ? escapeHtml(page.project) : "",
 			`${page.pinned ? `${dayOf(page.updated)} ` : ""}${timeOf(page.updated)}`,
 		].filter(Boolean).join(" · ");
-		const thumb = page.thumb ? `<img loading="lazy" alt="" src="${DATA}/${encodeURIComponent(page.id)}/thumb.png">` : "";
-		return `<li data-id="${escapeHtml(page.id)}" data-project="${escapeHtml(page.project ?? "")}" data-search="${search}"><a class="thumb" tabindex="-1" aria-hidden="true" data-page="${escapeHtml(page.id)}" href="${href}">${thumb}</a><div><a class="title" data-page="${escapeHtml(page.id)}" href="${href}">${escapeHtml(page.title)}</a>${tags}${page.summary ? `<p>${escapeHtml(page.summary)}</p>` : ""}<small>${facts}</small></div><span class="acts"><button data-act="pin" data-pinned="${Boolean(page.pinned)}">${page.pinned ? "Unpin" : "Pin"}</button><button data-act="delete">Delete</button></span></li>`;
+		// The image's address changes with the version, so a browser never shows an older version's picture.
+		const initial = [...page.title.trim()][0]?.toUpperCase() ?? "·";
+		const thumb = page.thumb ? `<img loading="lazy" alt="" src="${DATA}/${encodeURIComponent(page.id)}/thumb.png?v=${page.version}">` : `<b>${escapeHtml(initial)}</b><span>${escapeHtml(page.kind)}</span>`;
+		return `<li data-id="${escapeHtml(page.id)}" data-project="${escapeHtml(page.project ?? "")}" data-search="${search}"><a class="thumb${page.thumb ? "" : " is-blank"}" tabindex="-1" aria-hidden="true" data-page="${escapeHtml(page.id)}" href="${href}">${thumb}</a><div><a class="title" data-page="${escapeHtml(page.id)}" href="${href}">${escapeHtml(page.title)}</a>${tags}${page.summary ? `<p>${escapeHtml(page.summary)}</p>` : ""}<small>${facts}</small></div><span class="acts"><button data-act="pin" data-pinned="${Boolean(page.pinned)}">${page.pinned ? "Unpin" : "Pin"}</button><button data-act="delete">Delete</button></span></li>`;
 	};
 	const groups: { key: string; heading: string; pages: PageMeta[] }[] = [];
 	const pinned = pages.filter((page) => page.pinned);
