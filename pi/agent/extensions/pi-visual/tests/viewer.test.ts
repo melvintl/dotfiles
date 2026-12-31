@@ -41,7 +41,9 @@ pick.addEventListener("change", () => pv.store.set("choice", pick.value));
 <figure class="pv-figure" id="tiny"><figcaption>Error rate by day.</figcaption></figure>
 <div class="pv-columns"><p>Beside the chart.</p><figure class="pv-figure" id="half"><figcaption>A long series name in half the width.</figcaption></figure></div>
 <figure class="pv-figure" id="events"><figcaption>Three changes in three days.</figcaption></figure>
-<figure class="pv-figure" id="events4"><figcaption>Four changes, two of them a day apart, one at the right edge.</figcaption></figure>
+<figure class="pv-figure" id="events4" style="max-width: 560px"><figcaption>Four changes, two of them a day apart, one at the right edge.</figcaption></figure>
+<figure class="pv-figure" id="events5" style="max-width: 560px"><figcaption>A short name left of a long one.</figcaption></figure>
+<figure class="pv-figure" id="events6" style="max-width: 600px"><figcaption>Five events, three of them on neighbouring days, with a long axis label.</figcaption></figure>
 <figure class="pv-figure" id="nine"><figcaption>Nine regions.</figcaption></figure>
 <figure class="pv-figure" id="grouped"><figcaption>Four series in twelve groups.</figcaption></figure>
 <script>
@@ -49,6 +51,8 @@ pv.chart("#half", { label: "Half", x: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
 pv.chart("#tiny", { label: "Error rate", x: ["Mon", "Tue", "Wed", "Thu"], series: [{ name: "errors", values: [0.001, 0.002, 0.004, 0.003] }] });
 pv.chart("#events", { label: "Latency", x: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"], series: [{ name: "p95", values: [9, 8, 7, 6, 6, 5, 5, 5, 4, 4, 4, 4] }], marks: [{ x: "3", label: "cache on" }, { x: "4", label: "region 2 added" }, { x: "5", label: "pool doubled" }] });
 pv.chart("#events4", { label: "Latency", x: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14"], series: [{ name: "p95", values: [9, 8, 7, 6, 6, 5, 5, 5, 4, 4, 4, 4, 4, 4] }], marks: [{ x: "2", label: "baseline starts" }, { x: "3", label: "deploy 41" }, { x: "5", label: "cache on" }, { x: "6", label: "second region" }, { x: "14", label: "freeze" }] });
+pv.chart("#events5", { label: "Errors", x: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14"], series: [{ name: "errors", values: [9, 8, 7, 6, 6, 5, 5, 5, 4, 4, 4, 4, 4, 4] }], marks: [{ x: "2", label: "cut-over" }, { x: "3", label: "second region begins" }, { x: "5", label: "cache on" }] });
+pv.chart("#events6", { label: "Latency by day", x: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"], y: { label: "milliseconds at the 95th percentile", unit: " ms" }, series: [{ name: "p95", values: [800, 810, 790, 805, 400, 380, 390, 370, 360, 365, 350, 355] }], marks: [{ x: "1", label: "baseline starts" }, { x: "2", label: "deploy 41" }, { x: "5", label: "cache on" }, { x: "6", label: "second region" }, { x: "7", label: "freeze begins" }, { x: "12", label: "end" }] });
 pv.chart("#nine", { label: "Requests by region", x: ["Mon", "Tue", "Wed"], series: Array.from({ length: 9 }, (_, i) => ({ name: "region " + (i + 1), values: [10 + i * 7, 14 + i * 7, 12 + i * 7] })) });
 pv.chart("#grouped", { type: "bar", label: "Grouped", x: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], series: [{ name: "a", values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] }, { name: "b", values: [120000, 130000, 125000, 99000, 101000, 140000, 150000, 160000, 170000, 180000, 190000, 200000] }, { name: "c", values: [5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5] }, { name: "d", values: [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7] }] });
 </script>` });
@@ -173,7 +177,9 @@ for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] 
 			// E4-1: the same when the viewer has no record that a page can take large state (a new browser profile, a dropped record).
 			await tab.eval(`localStorage.removeItem("pv-named")`);
 			await tab.goto(`${base}/${oldTool.id}`);
-			await wait(1200);
+			// The viewer loads the page a second time here, so wait for what the page shows, not for a time.
+			await until(async () => (await tab.frame<string>(oldTool.name, `document.getElementById("seen")?.textContent`).catch(() => "")) === "1700000/3", 10000);
+			await wait(400);
 			const noRecord = await tab.frame<string>(oldTool.name, `document.getElementById("seen")?.textContent`).catch(() => "");
 			const noRecordKept = await tab.eval<number>(`(localStorage.getItem("pv-store:${oldTool.id}") || "").length`);
 			check(noRecord === "1700000/3" && noRecordKept >= oldKept, "without the viewer's record of what the page can take, large state still arrives and stays stored", { noRecord, noRecordKept });
@@ -181,12 +187,14 @@ for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] 
 			await tab.goto(`${base}/${tool.id}`);
 			await tab.frame(tool.name, `(pv.store.set("big", "y".repeat(600000)), pv.store.set("probe", 7), location.search = "?tab=2")`);
 			await until(async () => (await tab.frame<string>(tool.name, `location.search`).catch(() => "")) === "?tab=2", 5000);
+			await until(async () => (await seen().catch(() => "")) === "three/7:600000", 8000);
 			await wait(500);
 			const moved = await seen();
+			const stayed = await tab.frame<string>(tool.name, `location.search`).catch(() => "");
 			await tab.frame(tool.name, `pv.store.set("probe", 8)`);
 			await wait(400);
 			await tab.goto(`${base}/${tool.id}`);
-			check(moved === "three/7:600000" && await seen() === "three/8:600000", "a page that navigates itself inside the viewer keeps its saved state, and what it saves afterwards is kept whole", { moved, after: await seen() });
+			check(stayed === "?tab=2" && moved === "three/7:600000" && await seen() === "three/8:600000", "a page that navigates itself inside the viewer keeps its saved state, and what it saves afterwards is kept whole", { stayed, moved, after: await seen() });
 			await tab.frame(tool.name, `(pv.store.remove("big"), pv.store.set("probe", 123))`);
 			await wait(300);
 			check(readNotes(dir, report.id)[0].delivered === undefined, "the viewer does not claim delivery before a session took the note");
@@ -248,7 +256,8 @@ for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] 
 			check(!drawn.neg.ticks.some((tick) => /^-0/.test(tick)) && drawn.neg.ticks.includes("0") && !drawn.neg.clash, "a bar chart with negatives has no \"-0\" tick and no value printed over an x label", drawn.neg);
 			check(new Set(drawn.lines.strokes).size === 3 && drawn.lines.strokes[2] === "var(--orange)", "series without a colour skip the colour another series named", drawn.lines.strokes);
 			check(drawn.lines.mark.includes("cache on") && drawn.refused.length === 2 && /takes y/.test(drawn.refused[0]) && /not one of the x labels/.test(drawn.refused[1]), "marks: [{ x }] marks an event on the x axis, and a mark that cannot be drawn is refused", drawn);
-			await tab.goto(`${base}/${saga.name}`, { width: 1280, height: 900, settle: 900 });
+			await tab.goto(`${base}/${saga.name}`, { width: 1280, height: 900, settle: 300 });
+			await until(async () => (await tab.eval<number>(`document.querySelectorAll("#saga .pv-edge-label").length`).catch(() => 0)) === 7, 15000);
 			const sides = await tab.eval<{ label: string; left: number; right: number }[]>(`(() => {
 				const points = [];
 				for (const path of document.querySelectorAll("#saga path.pv-edge")) {
@@ -272,7 +281,7 @@ for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] 
 				names.forEach((a, i) => names.slice(i + 1).forEach((b) => { if (hit(a, b)) overlap++; }));
 				// O4-1: no event's rule passes through another event's name.
 				const crossed = [];
-				for (const id of ["events", "events4"]) {
+				for (const id of ["events", "events4", "events5", "events6"]) {
 					const labels = [...document.querySelectorAll("#" + id + " .pv-chart-label")].map((el) => ({ text: el.textContent, r: rect(el) }));
 					const rules = [...document.querySelectorAll("#" + id + " .pv-chart-mark")].map(rect).filter((r) => r.width < 2);
 					for (const label of labels) for (const rule of rules) if (rule.left > label.r.left + 2 && rule.left < label.r.right - 2 && rule.top < label.r.bottom - 2 && rule.bottom > label.r.top + 2) crossed.push(label.text);

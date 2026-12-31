@@ -55,8 +55,8 @@ export interface CheckOptions {
 	outDir?: string;
 	/** "all" (default), "first" (first screen only) or "none". */
 	captures?: "all" | "first" | "none";
-	/** For tests: hold back the first `times` CDN files by `ms`, as a slow network or a busy machine would. */
-	cdnDelay?: { ms: number; times: number };
+	/** For tests: hold back the first `times` CDN files (those whose address contains `match`, when given) by `ms`, as a slow network or a busy machine would. */
+	cdnDelay?: { ms: number; times: number; match?: string; giveUpMs?: number };
 	/** Write baked drawings and inlined CDN scripts back into the file. Default true. */
 	finalize?: boolean;
 	/** The body source as the author wrote it, to check library URLs. */
@@ -394,7 +394,7 @@ export async function checkVisual(file: string, signal?: AbortSignal, options: C
 					return void (await fail("BlockedByClient"));
 				}
 				const job = (async () => {
-					if (delays > 0) { delays--; await new Promise((resolve) => setTimeout(resolve, options.cdnDelay!.ms)); }
+					if (delays > 0 && url.includes(options.cdnDelay!.match ?? "")) { delays--; await new Promise((resolve) => setTimeout(resolve, options.cdnDelay!.ms)); }
 					return cdnFetch(url, cacheDir);
 				})();
 				inflight.add(job);
@@ -482,11 +482,13 @@ export async function checkVisual(file: string, signal?: AbortSignal, options: C
 			// in the cache once it lands: wait for it and load the page once more, so the report is about the
 			// page and not about how fast the file came.
 			if (inflight.size || late.size) {
-				await Promise.race([Promise.allSettled([...inflight]), new Promise((resolve) => setTimeout(resolve, 25_000))]);
+				await Promise.race([Promise.allSettled([...inflight]), new Promise((resolve) => setTimeout(resolve, options.cdnDelay?.giveUpMs ?? 25_000))]);
 				late.clear();
 				waited = false;
 				got = await loadOnce(width, scheme, network, budget);
-				if (inflight.size || late.size) unfinished = true;
+				// Only a second load that did not settle either leaves the report in doubt. Files still on their
+				// way to a page that has drawn everything (chunks fetched ahead) take nothing from it.
+				if (!got.settled && (inflight.size || late.size)) unfinished = true;
 			}
 			return got;
 		};
