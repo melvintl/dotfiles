@@ -1,0 +1,55 @@
+<p class="pv-lead"><strong>The browser never sees the client secret.</strong> It carries a one-time code; the app's server swaps that code for tokens.</p>
+<figure class="pv-figure">
+  <div class="pv-scroll" tabindex="0" role="region" aria-label="OAuth authorization code flow, scroll horizontally">
+    <pre class="mermaid">
+sequenceDiagram
+  participant U as Browser
+  participant A as App server
+  participant I as Identity provider
+  U->>A: GET /login
+  A-->>U: 302 to /authorize with state
+  U->>I: GET /authorize
+  I-->>U: 302 to /callback with code
+  U->>A: GET /callback, code and state
+  A->>I: POST /token with code and client secret
+  I-->>A: access token, id token
+  A-->>U: Set-Cookie session
+    </pre>
+  </div>
+  <figcaption>Authorization code flow. Only the App server to Identity provider call carries the client secret.</figcaption>
+</figure>
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+mermaid.initialize({
+  startOnLoad: false,
+  deterministicIds: true,
+  theme: "base",
+  fontFamily: css("--sans"),
+  flowchart: { htmlLabels: false, useMaxWidth: false },
+  themeVariables: {
+    background: css("--bg"), primaryColor: css("--panel"), primaryBorderColor: css("--soft"), primaryTextColor: css("--strong"),
+    secondaryColor: css("--panel"), tertiaryColor: css("--bg"), lineColor: css("--soft"), textColor: css("--fg"),
+    clusterBkg: css("--bg"), clusterBorder: css("--soft"), edgeLabelBackground: css("--bg"),
+    actorBkg: css("--panel"), actorBorder: css("--soft"), actorTextColor: css("--fg"), actorLineColor: css("--soft"),
+    signalColor: css("--fg"), signalTextColor: css("--fg"), labelBoxBkgColor: css("--panel"), labelBoxBorderColor: css("--soft"),
+    labelTextColor: css("--fg"), loopTextColor: css("--fg"), noteBkgColor: css("--panel"), noteBorderColor: css("--soft"),
+    noteTextColor: css("--fg"), activationBkgColor: css("--panel"), activationBorderColor: css("--soft")
+  }
+});
+try {
+  await mermaid.run();
+  for (const svg of document.querySelectorAll(".mermaid svg")) {
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", svg.closest(".pv-scroll").getAttribute("aria-label"));
+    svg.closest(".mermaid").style.overflow = "visible";
+    svg.style.width = `${svg.viewBox.baseVal.width}px`;
+    svg.style.maxWidth = "none";
+    svg.style.height = "auto";
+  }
+} catch (error) {
+  console.error("Diagram rendering failed", error);
+  document.querySelector(".mermaid").textContent = "Diagram unavailable. The caption describes the intended flow.";
+}
+</script>
+<p class="pv-sources">Source: <a href="https://datatracker.ietf.org/doc/html/rfc6749#section-4.1">RFC 6749 section 4.1</a>. PKCE and refresh tokens are omitted.</p>

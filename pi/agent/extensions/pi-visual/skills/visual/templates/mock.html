@@ -1,0 +1,29 @@
+<style>
+  .mk { --mk-bg: #f6f3ee; --mk-ink: #1d1b18; --mk-soft: #5f5a52; --mk-line: #d9d3c8; --mk-accent: #b4451f;
+    min-height: 100vh; background: var(--mk-bg); color: var(--mk-ink); font: 16px/1.5 Georgia, "Times New Roman", serif; padding: 56px 24px; }
+  .mk-frame { width: min(1080px, 100%); margin: 0 auto; display: grid; grid-template-columns: 1.1fr 1fr; gap: 64px; align-items: center; }
+  .mk h1 { font-size: 3.2rem; line-height: 1.05; letter-spacing: -0.02em; margin: 0 0 16px; }
+  .mk p { color: var(--mk-soft); margin: 0 0 24px; max-width: 38ch; font-size: 1.15rem; }
+  .mk-card { background: #fff; border: 1px solid var(--mk-line); border-radius: 14px; padding: 28px; font-family: -apple-system, "Segoe UI", sans-serif; }
+  .mk-card label { display: block; font-size: .85rem; color: var(--mk-soft); margin: 0 0 6px; }
+  .mk-card input { width: 100%; font: inherit; color: var(--mk-ink); background: #fff; border: 1px solid var(--mk-line); border-radius: 8px; padding: 10px 12px; margin: 0 0 16px; }
+  .mk-card button { width: 100%; font: inherit; font-weight: 600; color: #fff; background: var(--mk-accent); border: 0; border-radius: 8px; padding: 12px; cursor: pointer; }
+  .mk-card small { display: block; margin-top: 14px; color: var(--mk-soft); text-align: center; }
+  @media (max-width: 800px) { .mk-frame { grid-template-columns: 1fr; gap: 32px; } }
+</style>
+<div class="mk">
+  <div class="mk-frame">
+    <div>
+      <h1>Your field notes, in one quiet place</h1>
+      <p>Mock of the sign-in screen at 1280px. Copy and colours are the proposal; nothing here is wired up.</p>
+    </div>
+    <form class="mk-card" onsubmit="return false">
+      <label for="mk-email">Email</label>
+      <input id="mk-email" type="email" value="ada@example.org" autocomplete="off">
+      <label for="mk-pass">Password</label>
+      <input id="mk-pass" type="password" value="correct horse" autocomplete="off">
+      <button type="submit">Sign in</button>
+      <small>No account yet? Start a notebook.</small>
+    </form>
+  </div>
+</div>

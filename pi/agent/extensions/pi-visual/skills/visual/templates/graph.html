@@ -14,7 +14,7 @@ pv.graph("#pin-path", {
     { id: "agent", label: "Pi or Claude Code", note: "in the app's worktree", group: "box" }
   ],
   edges: [
-    { from: "vite", to: "page", label: "serves page + overlay" },
+    { from: "page", to: "vite", label: "loads page + overlay" },
     { from: "page", to: "inbox", label: "POST pin over SSH", key: true },
     { from: "inbox", to: "files", label: "writes batch first" },
     { from: "inbox", to: "agent", label: "workmux send", async: true },

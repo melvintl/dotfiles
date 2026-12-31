@@ -1,25 +1,48 @@
-<p class="pv-lead"><strong>The read path got faster, with a storage cost.</strong> Illustrative numbers show how to pair each claim with a picture.</p>
-<figure class="pv-figure">
-  <div class="pv-kpis">
-    <section class="pv-kpi">
-      <p>Read latency · p95</p>
-      <span class="value">40 <small>ms, from 100 ms</small></span>
-      <div class="pv-bar-row"><span>Before</span><meter min="0" max="100" value="100" aria-label="Before latency: 100 milliseconds">100</meter><span class="num">100 ms</span></div>
-      <div class="pv-bar-row"><span>After</span><meter min="0" max="100" value="40" aria-label="After latency: 40 milliseconds">40</meter><span class="num">40 ms</span></div>
-    </section>
-    <section class="pv-kpi">
-      <p>Database reads per second</p>
-      <span class="value">200 <small>from 1,000 / s</small></span>
-      <div class="pv-bar-row"><span>Before</span><meter min="0" max="1000" value="1000" aria-label="Before: 1000 reads per second">1000</meter><span class="num">1,000/s</span></div>
-      <div class="pv-bar-row"><span>After</span><meter min="0" max="1000" value="200" aria-label="After: 200 reads per second">200</meter><span class="num">200/s</span></div>
-    </section>
-    <section class="pv-kpi">
-      <p>Cache memory</p>
-      <span class="value">4 <small>GB, from 1 GB</small></span>
-      <div class="pv-bar-row"><span>Before</span><meter min="0" max="4" value="1" aria-label="Before memory: 1 gigabyte">1</meter><span class="num">1 GB</span></div>
-      <div class="pv-bar-row"><span>After</span><meter min="0" max="4" value="4" aria-label="After memory: 4 gigabytes">4</meter><span class="num">4 GB</span></div>
-    </section>
-  </div>
-  <figcaption>Each before/after pair shares a zero-based scale. Different units use separate scales.</figcaption>
+<p class="pv-lead"><strong>The read path got faster, at a storage cost.</strong> Illustrative numbers: each figure carries its state as a word and an arrow, and the trend is drawn, not described.</p>
+<div class="pv-kpis">
+  <section class="pv-kpi" data-state="good">
+    <p>Read latency · p95</p>
+    <span class="value">40 <small>ms</small></span>
+    <span class="pv-delta down good">60% faster than 100 ms</span>
+  </section>
+  <section class="pv-kpi" data-state="good">
+    <p>Database reads</p>
+    <span class="value">200 <small>per second</small></span>
+    <span class="pv-delta down good">80% fewer than 1,000</span>
+  </section>
+  <section class="pv-kpi" data-state="warn">
+    <p>Cache memory</p>
+    <span class="value">4 <small>GB</small></span>
+    <span class="pv-delta up warn">4× the 1 GB before, watch</span>
+  </section>
+</div>
+<figure class="pv-figure" id="latency">
+  <figcaption>p95 read latency by day. The cache shipped on Wednesday; the budget is 60 ms.</figcaption>
+</figure>
+<figure class="pv-figure" id="reads">
+  <figcaption>Reads reaching the database, before and after, by endpoint.</figcaption>
 </figure>
 <p class="pv-sources">All values are illustrative. Replace with cited measurements, including their time window.</p>
+<script>
+pv.chart("#latency", {
+  type: "line",
+  label: "p95 read latency fell from about 100 ms to 40 ms after the cache shipped on Wednesday",
+  x: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+  series: [
+    { name: "with cache", values: [null, null, 96, 52, 44, 41, 40] },
+    { name: "before", values: [101, 98, 96, null, null, null, null], color: "orange", dashed: true },
+  ],
+  y: { label: "milliseconds, p95", min: 0, unit: " ms" },
+  marks: [{ y: 60, label: "budget 60 ms" }],
+});
+pv.chart("#reads", {
+  type: "bar",
+  label: "Database reads per second fell on every endpoint",
+  x: ["/feed", "/profile", "/search"],
+  series: [
+    { name: "before", values: [520, 310, 170], color: "orange" },
+    { name: "after", values: [90, 60, 50], color: "blue" },
+  ],
+  y: { label: "reads per second", min: 0 },
+});
+</script>

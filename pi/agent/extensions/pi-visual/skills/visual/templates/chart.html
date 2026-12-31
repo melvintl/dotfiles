@@ -1,0 +1,18 @@
+<p class="pv-lead"><strong>Build time doubled when the cache key started including the lockfile hash.</strong> Illustrative numbers.</p>
+<figure class="pv-figure" id="build-time">
+  <figcaption>Median CI build time per week. The cache key changed in week 4; the dashed line is the 6-minute budget.</figcaption>
+</figure>
+<p class="pv-sources">Values are illustrative. Replace with measurements and name their source and time window.</p>
+<script>
+pv.chart("#build-time", {
+  type: "line",
+  label: "Median build time rose from about 4 minutes to about 8 after week 4",
+  x: ["W1", "W2", "W3", "W4", "W5", "W6", "W7", "W8"],
+  series: [
+    { name: "cold cache", values: [9.1, 9.0, 9.3, 9.2, 9.4, 9.1, 9.2, 9.3], color: "orange", dashed: true },
+    { name: "median build", values: [4.1, 4.0, 4.2, 6.9, 8.1, 8.0, 8.3, 8.2] },
+  ],
+  y: { label: "minutes", min: 0, unit: " min" },
+  marks: [{ y: 6, label: "budget 6 min" }],
+});
+</script>

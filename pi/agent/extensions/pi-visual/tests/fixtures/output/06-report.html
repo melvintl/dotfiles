@@ -1,0 +1,146 @@
+<!-- title: How the visual check decides | summary: The check loads a saved page twice in headless Chrome, runs four in-page inspectors and returns issues plus first-screen and figures-only captures. -->
+<p class="pv-lead"><strong>The check is four small programs run inside the page.</strong> Chrome loads the saved file at two widths; only the 1280px pass can produce issues, and only it is photographed.</p>
+
+<figure class="pv-figure" id="check-flow">
+  <figcaption>One Chrome process serves both passes. The phone pass produces notes; the desktop pass produces issues and every screenshot. Source: <code>check.ts</code> checkVisual().</figcaption>
+</figure>
+<script>
+pv.graph("#check-flow", {
+  label: "checkVisual starts headless Chrome, loads the page at 390 pixels for notes, then at 1280 pixels, where three inspectors produce issues and hideProse prepares the figures-only captures.",
+  groups: [{ id: "node", label: "pi process" }, { id: "chrome", label: "Headless Chrome, throwaway profile" }],
+  nodes: [
+    { id: "cv", label: "checkVisual(file)", note: "45 s deadline", group: "node", key: true },
+    { id: "p390", label: "Load at 390px", note: "inspectPage only", group: "chrome" },
+    { id: "p1280", label: "Load at 1280px", note: "reduced motion on", group: "chrome" },
+    { id: "ins", label: "inspectPage, inspectGeometry, inspectContent", group: "chrome" },
+    { id: "hide", label: "hideProse()", note: "keeps figures and headings", group: "chrome" },
+    { id: "out", label: "VisualCheck", note: "issues, notes, screenshots", group: "node", shape: "store" }
+  ],
+  edges: [
+    { from: "cv", to: "p390", label: "CDP over a pipe" },
+    { from: "p390", to: "p1280", label: "then" },
+    { from: "p390", to: "out", label: "notes", async: true },
+    { from: "p1280", to: "ins", label: "evaluates", key: true },
+    { from: "ins", to: "out", label: "issues", key: true },
+    { from: "p1280", to: "hide", label: "after first-screen shot" },
+    { from: "hide", to: "out", label: "up to 4 slices" }
+  ]
+});
+</script>
+
+<section class="pv-section">
+  <p class="pv-eyebrow">Mechanism 1</p>
+  <h2>A label is judged by the pixels it renders at, not the number in the markup</h2>
+  <div class="split">
+    <figure class="pv-figure">
+      <div class="pv-scroll" tabindex="0" role="region" aria-label="Label scale example, scroll horizontally">
+        <svg class="pv-diagram" style="--pv-min-width:560px" viewBox="0 0 640 250" role="img" aria-label="A 14-unit label in a 1000-unit viewBox drawn 640 pixels wide renders at about 9 pixels and fails; the same label drawn 900 pixels wide renders at 12.6 pixels and passes.">
+          <path d="M40 210H600" fill="none" stroke="var(--soft)" stroke-width="1.5"/>
+          <path d="M40 210v6M226 210v6M413 210v6M600 210v6" fill="none" stroke="var(--soft)" stroke-width="1.5"/>
+          <path d="M413 30V210" fill="none" stroke="var(--red)" stroke-width="1.5" stroke-dasharray="5 4"/>
+          <text class="pv-note" x="423" y="44" fill="var(--red)">12px floor</text>
+          <g class="pv-note" text-anchor="middle"><text x="40" y="236">0</text><text x="226" y="236">6</text><text x="413" y="236">12</text><text x="600" y="236">18 px</text></g>
+          <text class="pv-label" x="40" y="84">Drawn 640px wide</text>
+          <rect x="40" y="96" width="279" height="22" rx="4" fill="var(--red)" fill-opacity=".7"/>
+          <text class="pv-note" x="329" y="113">9.0 px · reported</text>
+          <text class="pv-label" x="40" y="154">Drawn 900px wide</text>
+          <rect x="40" y="166" width="392" height="22" rx="4" fill="var(--pv-accent)"/>
+          <text class="pv-note" x="442" y="183">12.6 px · passes</text>
+        </svg>
+      </div>
+      <figcaption>The same 14-unit label in a 1000-unit viewBox. Rendered size = font size × the SVG's screen scale. Worked example, computed from the rule below.</figcaption>
+    </figure>
+    <div>
+      <p>The inspector multiplies each label's computed font size by the scale in its screen matrix, so shrinking a wide diagram to fit is caught even though the markup still says 14.</p>
+<pre><code>const matrix = label.getScreenCTM();
+const pixels = parseFloat(style.fontSize)
+  * Math.hypot(matrix.a, matrix.b);
+if (pixels &lt; 12) issues.push(`label below 12px…`);</code></pre>
+      <p>This is why the skill tells authors to set <code>--pv-min-width</code> and let the region scroll.</p>
+    </div>
+  </div>
+</section>
+
+<section class="pv-section">
+  <p class="pv-eyebrow">Mechanism 2</p>
+  <h2>A line through a box reads as a relationship, so it is reported</h2>
+  <div class="pv-columns">
+    <figure class="pv-figure">
+      <div class="pv-scroll" tabindex="0" role="region" aria-label="Reported crossing, scroll horizontally">
+        <svg class="pv-diagram" viewBox="0 0 460 190" role="img" aria-label="An edge from A to C drawn straight through box B. The check reports it.">
+          <defs><marker id="cross-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1L9 5L0 9" fill="none" stroke="var(--soft)" stroke-width="1.5"/></marker></defs>
+          <path class="pv-edge" d="M110 95H350" marker-end="url(#cross-arrow)" style="stroke:var(--red)"/>
+          <g data-pv-node><rect class="pv-node" x="10" y="65" width="100" height="60" rx="6"/><text class="pv-label" x="52" y="101">A</text></g>
+          <g data-pv-node><rect class="pv-node" x="180" y="65" width="100" height="60" rx="6" fill-opacity=".6"/><text class="pv-label" x="222" y="88">B</text></g>
+          <g data-pv-node><rect class="pv-node" x="350" y="65" width="100" height="60" rx="6"/><text class="pv-label" x="392" y="101">C</text></g>
+        </svg>
+      </div>
+      <figcaption>Reported: the A→C line has two or more sample points inside B and neither end there.</figcaption>
+    </figure>
+    <figure class="pv-figure">
+      <div class="pv-scroll" tabindex="0" role="region" aria-label="Accepted route, scroll horizontally">
+        <svg class="pv-diagram" viewBox="0 0 460 190" role="img" aria-label="The same edge routed below box B. The check accepts it.">
+          <defs><marker id="route-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1L9 5L0 9" fill="none" stroke="var(--soft)" stroke-width="1.5"/></marker></defs>
+          <path class="pv-edge is-key" d="M60 125V165H400V125" marker-end="url(#route-arrow)"/>
+          <g data-pv-node><rect class="pv-node" x="10" y="65" width="100" height="60" rx="6"/><text class="pv-label" x="52" y="101">A</text></g>
+          <g data-pv-node><rect class="pv-node" x="180" y="65" width="100" height="60" rx="6"/><text class="pv-label" x="222" y="101">B</text></g>
+          <g data-pv-node><rect class="pv-node" x="350" y="65" width="100" height="60" rx="6"/><text class="pv-label" x="392" y="101">C</text></g>
+        </svg>
+      </div>
+      <figcaption>Accepted: the route clears B by more than the 4px inset the test allows.</figcaption>
+    </figure>
+  </div>
+  <p>Each stroked shape is sampled at up to 500 points along its length. Lines in <code>--line</code> or <code>--muted</code> never count, because the skill reserves those tokens for grids and decoration. Closed loops are skipped as orbits or rings.</p>
+</section>
+
+<section class="pv-section">
+  <p class="pv-eyebrow">Mechanism 3</p>
+  <h2>"Is this page visual at all?" is a word count with exemptions</h2>
+  <figure class="pv-figure">
+    <div class="pv-scroll" tabindex="0" role="region" aria-label="Thresholds, scroll horizontally">
+    <table class="pv-table">
+      <thead><tr><th>Test</th><th>Counts</th><th class="num">Threshold</th><th>Exempt</th></tr></thead>
+      <tbody>
+        <tr><td>Prose-heavy section</td><td>Words with a letter, per <code>h2</code></td><td class="num">&gt; 150</td><td>SVG, canvas, tables, captions, <code>pre</code>, code, sources</td></tr>
+        <tr><td>Text-heavy page</td><td>Prose words against all words</td><td class="num">&gt; 250 and &gt; 60 %</td><td>Same</td></tr>
+        <tr><td>Figure with no drawing</td><td>Drawings at least 120×60px</td><td class="num">0</td><td>Tables, <code>pre</code>, nested lists, meters, 8+ painted marks</td></tr>
+        <tr><td>Blank canvas</td><td>Every 97th pixel's alpha</td><td class="num">all 0</td><td>WebGL canvases (no 2D context)</td></tr>
+        <tr><td>Empty area</td><td>Containers at least 300×150px</td><td class="num">no text, no drawing</td><td>Background images, form controls</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <figcaption>The content tests and what each one ignores. Source: <code>check.ts</code> inspectContent().</figcaption>
+  </figure>
+  <p>The thresholds describe quantity, not quality. A page can pass every row and still explain nothing, which is why the tool also returns pictures for the agent to look at.</p>
+</section>
+
+<section class="pv-section">
+  <p class="pv-eyebrow">Mechanism 4</p>
+  <h2>The figures-only capture removes everything a picture should not need</h2>
+  <p><code>hideProse()</code> keeps figures, drawings, tables and headings, and sets <code>display: none</code> on every other element. A figure holding only text is replaced by a red dashed marker. The page is then captured in slices of 1400px, four at most, so a page taller than 5600px is cut off.</p>
+  <figure class="pv-figure">
+    <div class="pv-scroll" tabindex="0" role="region" aria-label="Capture budget, scroll horizontally">
+      <svg class="pv-diagram" style="--pv-min-width:860px" viewBox="0 0 960 170" role="img" aria-label="A 7000 pixel figures-only page: the first four 1400 pixel slices are captured, the last 1400 pixels are not.">
+        <g class="pv-note" text-anchor="middle"><text x="40" y="150">0</text><text x="216" y="150">1400</text><text x="392" y="150">2800</text><text x="568" y="150">4200</text><text x="744" y="150">5600</text><text x="900" y="150">7000 px</text></g>
+        <rect x="40" y="60" width="172" height="56" rx="4" fill="var(--pv-accent)" fill-opacity=".8"/>
+        <rect x="216" y="60" width="172" height="56" rx="4" fill="var(--pv-accent)" fill-opacity=".8"/>
+        <rect x="392" y="60" width="172" height="56" rx="4" fill="var(--pv-accent)" fill-opacity=".8"/>
+        <rect x="568" y="60" width="172" height="56" rx="4" fill="var(--pv-accent)" fill-opacity=".8"/>
+        <rect x="744" y="60" width="176" height="56" rx="4" fill="none" stroke="var(--soft)" stroke-dasharray="5 5"/>
+        <text class="pv-label" x="40" y="40">Captured: slices 1 to 4</text>
+        <text class="pv-label" x="744" y="40">Not captured</text>
+      </svg>
+    </div>
+    <figcaption>Worked example for a 7000px page: the last fifth is never seen by the agent. Source: <code>Math.min(height, 4 * 1400)</code> in checkVisual().</figcaption>
+  </figure>
+</section>
+
+<section class="pv-section">
+  <h2>What the check cannot tell you</h2>
+  <ul>
+    <li><strong>Interaction states.</strong> Only the initial state is inspected and photographed; a stepper's second step is never loaded.</li>
+    <li><strong>Canvas text.</strong> Chart.js labels are pixels, so size and overlap tests do not see them.</li>
+    <li><strong>Truth.</strong> No test compares the picture with the system it claims to describe.</li>
+  </ul>
+</section>
+<p class="pv-sources">Read from <code>pi/agent/extensions/pi-visual/check.ts</code> at commit 1e90768. Thresholds quoted from the code; the bar and slice figures are worked examples, not measurements.</p>

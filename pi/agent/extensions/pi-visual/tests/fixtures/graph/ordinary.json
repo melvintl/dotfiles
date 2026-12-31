@@ -1,0 +1,835 @@
+[
+	{
+		"name": "client/server: request, response, retry",
+		"spec": {
+			"nodes": [
+				{
+					"id": "c",
+					"label": "Client"
+				},
+				{
+					"id": "s",
+					"label": "Server"
+				}
+			],
+			"edges": [
+				{
+					"from": "c",
+					"to": "s",
+					"label": "request"
+				},
+				{
+					"from": "s",
+					"to": "c",
+					"label": "503 response"
+				},
+				{
+					"from": "c",
+					"to": "s",
+					"label": "retry with backoff"
+				}
+			]
+		}
+	},
+	{
+		"name": "OAuth code flow as a graph (two-way on two pairs)",
+		"spec": {
+			"nodes": [
+				{
+					"id": "u",
+					"label": "Browser"
+				},
+				{
+					"id": "a",
+					"label": "App"
+				},
+				{
+					"id": "i",
+					"label": "Identity provider"
+				}
+			],
+			"edges": [
+				{
+					"from": "u",
+					"to": "a",
+					"label": "opens /login"
+				},
+				{
+					"from": "a",
+					"to": "u",
+					"label": "redirect to IdP"
+				},
+				{
+					"from": "u",
+					"to": "i",
+					"label": "signs in"
+				},
+				{
+					"from": "i",
+					"to": "u",
+					"label": "code"
+				},
+				{
+					"from": "u",
+					"to": "a",
+					"label": "code"
+				},
+				{
+					"from": "a",
+					"to": "i",
+					"label": "code + secret"
+				},
+				{
+					"from": "i",
+					"to": "a",
+					"label": "tokens"
+				}
+			]
+		}
+	},
+	{
+		"name": "three-node cycle with labels",
+		"spec": {
+			"nodes": [
+				{
+					"id": "p",
+					"label": "Plan"
+				},
+				{
+					"id": "d",
+					"label": "Do"
+				},
+				{
+					"id": "c",
+					"label": "Check"
+				}
+			],
+			"edges": [
+				{
+					"from": "p",
+					"to": "d",
+					"label": "tasks"
+				},
+				{
+					"from": "d",
+					"to": "c",
+					"label": "results"
+				},
+				{
+					"from": "c",
+					"to": "p",
+					"label": "what to change"
+				}
+			]
+		}
+	},
+	{
+		"name": "cache read path with a write-back",
+		"spec": {
+			"nodes": [
+				{
+					"id": "app",
+					"label": "App"
+				},
+				{
+					"id": "cache",
+					"label": "Cache",
+					"shape": "store"
+				},
+				{
+					"id": "db",
+					"label": "Database",
+					"shape": "store"
+				}
+			],
+			"edges": [
+				{
+					"from": "app",
+					"to": "cache",
+					"label": "1. get"
+				},
+				{
+					"from": "cache",
+					"to": "app",
+					"label": "2. miss"
+				},
+				{
+					"from": "app",
+					"to": "db",
+					"label": "3. select"
+				},
+				{
+					"from": "db",
+					"to": "app",
+					"label": "4. row"
+				},
+				{
+					"from": "app",
+					"to": "cache",
+					"label": "5. set, ttl 60 s"
+				}
+			]
+		}
+	},
+	{
+		"name": "pub/sub hub, six nodes",
+		"spec": {
+			"nodes": [
+				{
+					"id": "o",
+					"label": "Orders"
+				},
+				{
+					"id": "b",
+					"label": "Event bus",
+					"key": true
+				},
+				{
+					"id": "s",
+					"label": "Shipping"
+				},
+				{
+					"id": "m",
+					"label": "Email"
+				},
+				{
+					"id": "an",
+					"label": "Analytics"
+				},
+				{
+					"id": "dlq",
+					"label": "Dead letters",
+					"shape": "store",
+					"tone": "red"
+				}
+			],
+			"edges": [
+				{
+					"from": "o",
+					"to": "b",
+					"label": "order.placed"
+				},
+				{
+					"from": "b",
+					"to": "s",
+					"label": "delivers"
+				},
+				{
+					"from": "b",
+					"to": "m",
+					"label": "delivers"
+				},
+				{
+					"from": "b",
+					"to": "an",
+					"label": "delivers"
+				},
+				{
+					"from": "s",
+					"to": "b",
+					"label": "order.shipped"
+				},
+				{
+					"from": "b",
+					"to": "dlq",
+					"label": "after 5 failures"
+				}
+			]
+		}
+	},
+	{
+		"name": "git: working tree, index, repo, remote",
+		"spec": {
+			"nodes": [
+				{
+					"id": "w",
+					"label": "Working tree"
+				},
+				{
+					"id": "i",
+					"label": "Index"
+				},
+				{
+					"id": "r",
+					"label": "Local repo"
+				},
+				{
+					"id": "o",
+					"label": "Remote"
+				}
+			],
+			"edges": [
+				{
+					"from": "w",
+					"to": "i",
+					"label": "git add"
+				},
+				{
+					"from": "i",
+					"to": "r",
+					"label": "git commit"
+				},
+				{
+					"from": "r",
+					"to": "o",
+					"label": "git push"
+				},
+				{
+					"from": "o",
+					"to": "r",
+					"label": "git fetch"
+				},
+				{
+					"from": "r",
+					"to": "w",
+					"label": "git checkout"
+				},
+				{
+					"from": "o",
+					"to": "w",
+					"label": "git pull"
+				}
+			]
+		}
+	},
+	{
+		"name": "leader/follower replication, down",
+		"spec": {
+			"direction": "down",
+			"nodes": [
+				{
+					"id": "c",
+					"label": "Client"
+				},
+				{
+					"id": "l",
+					"label": "Leader",
+					"key": true
+				},
+				{
+					"id": "f1",
+					"label": "Follower 1"
+				},
+				{
+					"id": "f2",
+					"label": "Follower 2"
+				}
+			],
+			"edges": [
+				{
+					"from": "c",
+					"to": "l",
+					"label": "write"
+				},
+				{
+					"from": "l",
+					"to": "f1",
+					"label": "append entries"
+				},
+				{
+					"from": "l",
+					"to": "f2",
+					"label": "append entries"
+				},
+				{
+					"from": "f1",
+					"to": "l",
+					"label": "ack"
+				},
+				{
+					"from": "f2",
+					"to": "l",
+					"label": "ack"
+				},
+				{
+					"from": "l",
+					"to": "c",
+					"label": "committed"
+				}
+			]
+		}
+	},
+	{
+		"name": "TCP states (subset)",
+		"spec": {
+			"nodes": [
+				{
+					"id": "cl",
+					"label": "CLOSED",
+					"shape": "pill"
+				},
+				{
+					"id": "li",
+					"label": "LISTEN",
+					"shape": "pill"
+				},
+				{
+					"id": "sr",
+					"label": "SYN RCVD",
+					"shape": "pill"
+				},
+				{
+					"id": "es",
+					"label": "ESTABLISHED",
+					"shape": "pill",
+					"tone": "green"
+				}
+			],
+			"edges": [
+				{
+					"from": "cl",
+					"to": "li",
+					"label": "listen()"
+				},
+				{
+					"from": "li",
+					"to": "sr",
+					"label": "recv SYN / send SYN+ACK"
+				},
+				{
+					"from": "sr",
+					"to": "es",
+					"label": "recv ACK"
+				},
+				{
+					"from": "sr",
+					"to": "li",
+					"label": "recv RST"
+				},
+				{
+					"from": "es",
+					"to": "cl",
+					"label": "close()"
+				},
+				{
+					"from": "li",
+					"to": "cl",
+					"label": "close()"
+				}
+			]
+		}
+	},
+	{
+		"name": "three parties, each pair with a reply",
+		"spec": {
+			"nodes": [
+				{
+					"id": "u",
+					"label": "User"
+				},
+				{
+					"id": "g",
+					"label": "Gateway"
+				},
+				{
+					"id": "s",
+					"label": "Service"
+				}
+			],
+			"edges": [
+				{
+					"from": "u",
+					"to": "g",
+					"label": "GET /orders"
+				},
+				{
+					"from": "g",
+					"to": "s",
+					"label": "forward with token"
+				},
+				{
+					"from": "s",
+					"to": "g",
+					"label": "200 and rows"
+				},
+				{
+					"from": "g",
+					"to": "u",
+					"label": "200 JSON"
+				}
+			]
+		}
+	},
+	{
+		"name": "two parties, four messages each way",
+		"spec": {
+			"nodes": [
+				{
+					"id": "c",
+					"label": "Client"
+				},
+				{
+					"id": "s",
+					"label": "Server"
+				}
+			],
+			"edges": [
+				{
+					"from": "c",
+					"to": "s",
+					"label": "ClientHello"
+				},
+				{
+					"from": "s",
+					"to": "c",
+					"label": "ServerHello"
+				},
+				{
+					"from": "s",
+					"to": "c",
+					"label": "Certificate"
+				},
+				{
+					"from": "c",
+					"to": "s",
+					"label": "Finished"
+				},
+				{
+					"from": "s",
+					"to": "c",
+					"label": "Finished"
+				}
+			]
+		}
+	},
+	{
+		"name": "queue with ack and redelivery",
+		"spec": {
+			"nodes": [
+				{
+					"id": "p",
+					"label": "Producer"
+				},
+				{
+					"id": "q",
+					"label": "Queue",
+					"shape": "store"
+				},
+				{
+					"id": "w",
+					"label": "Worker"
+				},
+				{
+					"id": "d",
+					"label": "Dead letters",
+					"shape": "store"
+				}
+			],
+			"edges": [
+				{
+					"from": "p",
+					"to": "q",
+					"label": "publish"
+				},
+				{
+					"from": "q",
+					"to": "w",
+					"label": "deliver"
+				},
+				{
+					"from": "w",
+					"to": "q",
+					"label": "ack"
+				},
+				{
+					"from": "w",
+					"to": "q",
+					"label": "nack: redeliver"
+				},
+				{
+					"from": "q",
+					"to": "d",
+					"label": "after 5 tries"
+				}
+			]
+		}
+	},
+	{
+		"name": "two-phase commit, three participants",
+		"spec": {
+			"direction": "down",
+			"nodes": [
+				{
+					"id": "c",
+					"label": "Coordinator",
+					"key": true
+				},
+				{
+					"id": "a",
+					"label": "Orders DB"
+				},
+				{
+					"id": "b",
+					"label": "Stock DB"
+				},
+				{
+					"id": "p",
+					"label": "Payments DB"
+				}
+			],
+			"edges": [
+				{
+					"from": "c",
+					"to": "a",
+					"label": "prepare"
+				},
+				{
+					"from": "a",
+					"to": "c",
+					"label": "yes"
+				},
+				{
+					"from": "c",
+					"to": "b",
+					"label": "prepare"
+				},
+				{
+					"from": "b",
+					"to": "c",
+					"label": "yes"
+				},
+				{
+					"from": "c",
+					"to": "p",
+					"label": "prepare"
+				},
+				{
+					"from": "p",
+					"to": "c",
+					"label": "yes"
+				}
+			]
+		}
+	},
+	{
+		"name": "DNS lookup with a recursive resolver",
+		"spec": {
+			"nodes": [
+				{
+					"id": "c",
+					"label": "Laptop"
+				},
+				{
+					"id": "r",
+					"label": "Resolver",
+					"key": true
+				},
+				{
+					"id": "root",
+					"label": "Root server"
+				},
+				{
+					"id": "tld",
+					"label": ".com server"
+				},
+				{
+					"id": "a",
+					"label": "example.com server"
+				}
+			],
+			"edges": [
+				{
+					"from": "c",
+					"to": "r",
+					"label": "A example.com?"
+				},
+				{
+					"from": "r",
+					"to": "root",
+					"label": "where is .com?"
+				},
+				{
+					"from": "root",
+					"to": "r",
+					"label": "ask the .com server"
+				},
+				{
+					"from": "r",
+					"to": "tld",
+					"label": "where is example.com?"
+				},
+				{
+					"from": "tld",
+					"to": "r",
+					"label": "ask its name server"
+				},
+				{
+					"from": "r",
+					"to": "a",
+					"label": "A example.com?"
+				},
+				{
+					"from": "a",
+					"to": "r",
+					"label": "93.184.216.34"
+				},
+				{
+					"from": "r",
+					"to": "c",
+					"label": "93.184.216.34"
+				}
+			]
+		}
+	},
+	{
+		"name": "order states with returns",
+		"spec": {
+			"nodes": [
+				{
+					"id": "n",
+					"label": "New",
+					"shape": "pill"
+				},
+				{
+					"id": "p",
+					"label": "Paid",
+					"shape": "pill"
+				},
+				{
+					"id": "s",
+					"label": "Shipped",
+					"shape": "pill"
+				},
+				{
+					"id": "d",
+					"label": "Delivered",
+					"shape": "pill"
+				},
+				{
+					"id": "x",
+					"label": "Cancelled",
+					"shape": "pill"
+				}
+			],
+			"edges": [
+				{
+					"from": "n",
+					"to": "p",
+					"label": "payment captured"
+				},
+				{
+					"from": "p",
+					"to": "s",
+					"label": "label printed"
+				},
+				{
+					"from": "s",
+					"to": "d",
+					"label": "signed for"
+				},
+				{
+					"from": "p",
+					"to": "x",
+					"label": "refund requested"
+				},
+				{
+					"from": "n",
+					"to": "x",
+					"label": "timeout 24 h"
+				},
+				{
+					"from": "s",
+					"to": "p",
+					"label": "parcel returned"
+				},
+				{
+					"from": "d",
+					"to": "s",
+					"label": "return started"
+				}
+			]
+		}
+	},
+	{
+		"name": "control loop with feedback",
+		"spec": {
+			"nodes": [
+				{
+					"id": "sp",
+					"label": "Desired state"
+				},
+				{
+					"id": "c",
+					"label": "Controller",
+					"key": true
+				},
+				{
+					"id": "a",
+					"label": "API server"
+				},
+				{
+					"id": "k",
+					"label": "Kubelet"
+				}
+			],
+			"edges": [
+				{
+					"from": "sp",
+					"to": "c",
+					"label": "spec"
+				},
+				{
+					"from": "c",
+					"to": "a",
+					"label": "create pods"
+				},
+				{
+					"from": "a",
+					"to": "k",
+					"label": "schedule"
+				},
+				{
+					"from": "k",
+					"to": "a",
+					"label": "status: 2 of 3 ready"
+				},
+				{
+					"from": "a",
+					"to": "c",
+					"label": "watch event"
+				}
+			]
+		}
+	},
+	{
+		"name": "self check and a long label",
+		"spec": {
+			"nodes": [
+				{
+					"id": "w",
+					"label": "Worker"
+				},
+				{
+					"id": "h",
+					"label": "Health endpoint"
+				},
+				{
+					"id": "lb",
+					"label": "Load balancer"
+				}
+			],
+			"edges": [
+				{
+					"from": "lb",
+					"to": "h",
+					"label": "GET /healthz every 5 s"
+				},
+				{
+					"from": "h",
+					"to": "lb",
+					"label": "200, or 503 while draining connections"
+				},
+				{
+					"from": "h",
+					"to": "w",
+					"label": "reads queue depth"
+				},
+				{
+					"from": "w",
+					"to": "h",
+					"label": "depth and last heartbeat"
+				}
+			]
+		}
+	}
+]

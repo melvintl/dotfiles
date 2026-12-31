@@ -131,7 +131,8 @@ reasoning the reader must reconstruct, not by occupying more of the page.
   yellow and green for meaningful status. A second category colour needs a reason.
 - Use empty space before dividers, and dividers before frames. No card inside a card.
 - Related labels sit close to their figures. Separate sections with more space than
-  their internal elements. Use the shell's 8 / 16 / 24 / 40px spacing steps.
+  their internal elements. Use the spacing tokens `--pv-space-1` to `--pv-space-4`
+  (8 / 16 / 24 / 40px).
 - Headings communicate the result: “Cache hits skip storage”, not “Architecture”.
 - Use the full figure width. Keep paragraphs to a readable measure; the page itself
   must not be squeezed into another narrow wrapper.
@@ -155,14 +156,14 @@ labels last. Keep lines out of text; move the route rather than hiding the conne
   a 1000-unit viewBox with 14-unit labels needs about 860px minimum width.
 - Do not rely on the browser to wrap SVG text. Add tspan lines and leave enough height.
 - .pv-columns preserves equal scales for before/after; it stacks below 1000px.
-- If ordinary boxes require many hand-tuned routes, use Mermaid with htmlLabels:false
-  and inspect the result. Do not turn a large graph into a fragile pile of coordinates.
+- If boxes and arrows need hand-tuned routes, stop and use `pv.graph` (`graph.md`): it does
+  the layout. Hand-placed SVG is for pictures where position carries meaning.
 
 ## Numbers and tables
 
 Bars start at zero. Before/after pairs share a scale. State units and time windows.
 Use tabular numbers and right-align numeric table cells with .num. Native meter elements
-work for small, nonnegative comparisons; use Chart.js for axes, trends or multiple series.
+work for small, nonnegative comparisons; use `pv.chart` for axes, trends or multiple series.
 
 Keep tables for genuine row/column comparisons. Replace a wall of explanatory sentences
 with a diagram when the relationships are the point. Status chips include words, not
@@ -174,6 +175,6 @@ Start with the complete picture. Add a stepper only if a sequence or state chang
 clearer by controlling time. Keep controls adjacent to their figure, with a live caption.
 Use one to three meaningful controls, not an interface for its own sake.
 
-Test every meaningful state, including first/last step and reset. Browser-check screenshots
-show only the initial viewport; they do not prove that all controls work or lower figures fit.
-The automatic check is deliberately conservative and may need human judgement on warnings.
+Reason through every meaningful state, including first/last step and reset. The check
+images show the whole page as it opens; the check does not operate controls, so a
+control's later states are yours to verify by reading the handler.

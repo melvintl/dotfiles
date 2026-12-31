@@ -1,0 +1,64 @@
+<!-- title: Polling vs webhooks | summary: A webhook removes the empty requests but adds an inbound endpoint that must verify and deduplicate. -->
+<p class="pv-lead"><strong>A webhook replaces many empty requests with one inbound call.</strong> The cost moves from wasted traffic to an endpoint you must secure and make idempotent.</p>
+<div class="pv-columns">
+  <figure class="pv-figure">
+    <p class="pv-eyebrow">Polling · client asks every 30 s</p>
+    <div class="pv-scroll" tabindex="0" role="region" aria-label="Polling, scroll horizontally">
+      <svg class="pv-diagram" viewBox="0 0 520 280" role="img" aria-label="The client asks the provider every 30 seconds. Three of four requests return nothing new; the fourth returns the event up to 30 seconds late.">
+        <defs><marker id="poll-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1L9 5L0 9" fill="none" stroke="var(--soft)" stroke-width="1.5"/></marker></defs>
+        <path d="M90 60V260M430 60V260" fill="none" stroke="var(--line)" stroke-width="1.5"/>
+        <g marker-end="url(#poll-arrow)">
+          <path class="pv-edge" d="M90 90H430"/>
+          <path class="pv-edge" d="M90 130H430"/>
+          <path class="pv-edge" d="M90 170H430"/>
+          <path class="pv-edge is-key" d="M430 235H90"/>
+          <path class="pv-edge" d="M90 215H430"/>
+        </g>
+        <text class="pv-edge-label" x="200" y="82">GET /events → none</text>
+        <text class="pv-edge-label" x="200" y="122">GET /events → none</text>
+        <text class="pv-edge-label" x="200" y="162">GET /events → none</text>
+        <text class="pv-edge-label" x="200" y="207">GET /events</text>
+        <text class="pv-edge-label" x="200" y="256">1 event, up to 30 s old</text>
+        <g data-pv-node><rect class="pv-node" x="30" y="14" width="120" height="46" rx="6"/><text class="pv-label" x="62" y="43">Client</text></g>
+        <g data-pv-node><rect class="pv-node" x="360" y="14" width="140" height="46" rx="6"/><text class="pv-label" x="392" y="43">Provider</text></g>
+      </svg>
+    </div>
+    <figcaption>Three of four requests carry nothing. Delay is bounded by the interval.</figcaption>
+  </figure>
+  <figure class="pv-figure">
+    <p class="pv-eyebrow">Webhook · provider calls when it happens</p>
+    <div class="pv-scroll" tabindex="0" role="region" aria-label="Webhook, scroll horizontally">
+      <svg class="pv-diagram" viewBox="0 0 520 280" role="img" aria-label="The provider posts the event to the client once, the client verifies the signature and answers 200. A missing 200 makes the provider retry.">
+        <defs><marker id="hook-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1L9 5L0 9" fill="none" stroke="var(--soft)" stroke-width="1.5"/></marker></defs>
+        <path d="M90 60V260M430 60V260" fill="none" stroke="var(--line)" stroke-width="1.5"/>
+        <g marker-end="url(#hook-arrow)">
+          <path class="pv-edge is-key" d="M430 110H90"/>
+          <path class="pv-edge" d="M90 150H430"/>
+          <path class="pv-edge is-async" d="M430 215H90"/>
+        </g>
+        <text class="pv-edge-label" x="190" y="102">POST /hook + signature</text>
+        <text class="pv-edge-label" x="238" y="142">200 OK</text>
+        <text class="pv-edge-label" x="176" y="207">no 200: retries with backoff</text>
+        <g data-pv-node><rect class="pv-node is-key" x="30" y="14" width="120" height="46" rx="6"/><text class="pv-label" x="62" y="43">Client</text></g>
+        <g data-pv-node><rect class="pv-node" x="360" y="14" width="140" height="46" rx="6"/><text class="pv-label" x="392" y="43">Provider</text></g>
+      </svg>
+    </div>
+    <figcaption>One call per event, but the client is now a public endpoint and may see the same event twice.</figcaption>
+  </figure>
+</div>
+<section class="pv-section">
+  <h2>The trade moves from traffic to trust</h2>
+  <div class="pv-scroll" tabindex="0" role="region" aria-label="Criteria, scroll horizontally">
+  <table class="pv-table">
+    <thead><tr><th>Criterion</th><th>Polling</th><th>Webhook</th></tr></thead>
+    <tbody>
+      <tr><td>Requests for 1 event per hour</td><td class="num">120</td><td class="num">1</td></tr>
+      <tr><td>Worst-case delay</td><td>The interval (30 s here)</td><td>Network latency, or the retry backoff after a failure</td></tr>
+      <tr><td>Inbound endpoint</td><td><span class="pv-chip ok">not needed</span></td><td><span class="pv-chip risk">public, must verify signatures</span></td></tr>
+      <tr><td>Duplicates</td><td><span class="pv-chip ok">client controls the cursor</span></td><td><span class="pv-chip warn">retries can repeat an event</span></td></tr>
+      <tr><td>Works behind a firewall</td><td><span class="pv-chip ok">yes</span></td><td><span class="pv-chip risk">needs a tunnel or relay</span></td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+<p class="pv-sources">Illustrative: the 30 s interval and one event per hour are assumptions chosen to show the shape, not measurements.</p>

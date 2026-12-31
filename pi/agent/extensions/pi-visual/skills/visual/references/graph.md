@@ -7,7 +7,7 @@ boxes, and a drawn relationship costs no more than a typed one. Use it for any
 node-link picture: components and calls, zones and trust boundaries, pipelines,
 decision trees, state machines, family trees, influence and dependency maps.
 
-Use Mermaid for sequence diagrams (who calls whom, in order), Chart.js or SVG for data,
+Use Mermaid for sequence diagrams (who calls whom, in order), `pv.chart` for data,
 and hand-written SVG only when position itself carries meaning (a timeline, a scale, a
 specimen with callouts).
 
@@ -35,10 +35,21 @@ pv.graph("#read-path", {
 </script>
 ```
 
-The diagram goes into the figure before its caption, inside a labelled scroll region,
-drawn at 1:1 so labels keep their size. It fails loudly: an unknown node id, a missing
-label or an unloadable library shows a red message in the figure and logs an error
-that render_ui's check reports.
+The diagram goes into the figure before its caption, inside a scroll region, drawn at
+1:1 so labels keep their size. It fails loudly: an unknown node id or a missing label
+shows a red message in the figure and logs an error that the check reports.
+
+**List nodes in reading order: the first node is where the reader should start.** The
+layout tries left-to-right and top-down, with its own ordering and with yours, and keeps
+the one with the fewest backward edges, the shortest lines and the start nearest the
+top-left. The check reports what it could not avoid (`pv.graph layout: …`): an edge that
+runs backwards through the middle of the flow, an edge that goes a long way round, or
+a label far from both its ends. Fix those in the data: reorder nodes, reverse an edge
+that is really a response (`both: true`, or label it "returns"), move a node to
+another group, or split the diagram.
+
+The laid-out drawing is saved into the page when it is published, so the diagram is
+there offline and on first paint.
 
 ## Spec
 
@@ -49,8 +60,9 @@ that render_ui's check reports.
 | `edges` | `{ from, to, label?, key?, async?, both?, kind?, arrow? }` |
 | `groups` | `{ id, label, parent? }`: zones drawn as dashed boundaries; nest with `parent` |
 | `kinds` | `{ name: { label, color?, dashed?, undirected? } }`: edge types, shown in a legend |
-| `direction` | `"right"` or `"down"` (also `"left"`, `"up"`). Omit it: left-to-right is tried first and top-down is used when that is too wide to read without scrolling |
-| `explore` | `true`: clicking or pressing Enter on a node keeps it, its neighbours and their edges; the rest dims. Use for maps with more than about 12 nodes |
+| `direction` | `"right"` or `"down"` (also `"left"`, `"up"`). Omit it and the better of the two is chosen for the room the figure has (one with nothing to report before one with something) |
+| `explore` | `true`: clicking or pressing Enter on a node keeps it, its neighbours and their edges; the rest dims. A line above the drawing says so and has a "Show all" button. Use for maps with more than about 12 nodes |
+| `edgeLabels` | Leave it out. Each label is first set beside a stretch of its own edge; if any label finds no clear place there (two boxes with a request and its reply, a fan of labelled edges), the graph is laid out again with room reserved for every label, which makes it a little larger. `"center"` always reserves the room; `"beside"` never does |
 | `align` | `"center"` centres node text (good for short names in trees) |
 | `nodeWidth`, `edgeLabelWidth`, `layerGap`, `nodeGap` | Rarely needed size tweaks |
 
@@ -88,7 +100,7 @@ pv.graph("#zones", {
     { id: "agent", label: "Pi or Claude Code", group: "box" }
   ],
   edges: [
-    { from: "vite", to: "page", label: "serves page + overlay" },
+    { from: "page", to: "vite", label: "loads page + overlay" },
     { from: "page", to: "inbox", label: "POST pin over SSH", key: true },
     { from: "inbox", to: "files", label: "writes batch" },
     { from: "inbox", to: "agent", label: "workmux send", async: true },
@@ -139,7 +151,9 @@ rather than one map of everything.
 
 ## Limits
 
-- Needs JavaScript and cdn.jsdelivr.net; without them the caption must still state the claim.
+- A zone title is kept inside its zone (the zone widens to fit), but a short title reads better.
+- Needs JavaScript. The layout engine comes from cdn.jsdelivr.net at publish time only;
+  the published page carries the finished drawing.
 - Layout is automatic. If the result hides the point, change the data (a `rank`, a
   `group`, a split into two diagrams), not the coordinates.
 - Edges are orthogonal. For curves, a time axis or a true scale, draw SVG by hand.

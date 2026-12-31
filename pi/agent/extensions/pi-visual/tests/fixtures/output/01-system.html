@@ -1,0 +1,47 @@
+<!-- title: How render_ui publishes | summary: A body becomes a saved page, a URL and a browser check; only the check can be skipped. -->
+<p class="pv-lead"><strong>The page is saved before anything can fail.</strong> The server and the browser check come after the write, so a broken check still leaves a URL.</p>
+<figure class="pv-figure">
+  <div class="pv-scroll" tabindex="0" role="region" aria-label="Publish path, scroll horizontally">
+    <svg class="pv-diagram" style="--pv-min-width:1000px" viewBox="0 0 1160 360" role="img" aria-label="render_ui validates the body, saveVisual wraps it in the shell and writes the file and index, the server serves it, and headless Chrome checks it and returns screenshots.">
+      <defs>
+        <marker id="pub-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1L9 5L0 9" fill="none" stroke="var(--soft)" stroke-width="1.5"/></marker>
+      </defs>
+      <g marker-end="url(#pub-arrow)">
+        <path class="pv-edge is-key" d="M200 80H290"/>
+        <path class="pv-edge is-key" d="M490 80H590"/>
+        <path class="pv-edge" d="M690 120V230"/>
+        <path class="pv-edge" d="M790 80H920"/>
+        <path class="pv-edge is-async" d="M1020 120V230"/>
+        <path class="pv-edge" d="M920 270H800"/>
+      </g>
+      <text class="pv-edge-label" x="212" y="66">title, html</text>
+      <text class="pv-edge-label" x="505" y="66">wraps</text>
+      <text class="pv-edge-label" x="702" y="180">writes file + index</text>
+      <text class="pv-edge-label" x="815" y="66">file path</text>
+      <text class="pv-edge-label" x="1032" y="180">may skip</text>
+      <text class="pv-edge-label" x="822" y="256">reads file</text>
+      <g data-pv-node><rect class="pv-node" x="20" y="40" width="180" height="80" rx="6"/><text class="pv-label" x="40" y="76">render_ui</text><text class="pv-note" x="40" y="100">tool call from pi</text></g>
+      <g data-pv-node><rect class="pv-node" x="290" y="40" width="200" height="80" rx="6"/><text class="pv-label" x="310" y="76">validate()</text><text class="pv-note" x="310" y="100">size, body-only markup</text></g>
+      <g data-pv-node><rect class="pv-node is-key" x="590" y="40" width="200" height="80" rx="6"/><text class="pv-label" x="610" y="76">saveVisual()</text><text class="pv-note" x="610" y="100">shell, CSP, pv.graph</text></g>
+      <g data-pv-node><rect class="pv-node" x="590" y="230" width="210" height="80" rx="6"/><text class="pv-label" x="610" y="266">visuals directory</text><text class="pv-note" x="610" y="290">page.html, index.html</text></g>
+      <g data-pv-node><rect class="pv-node" x="920" y="40" width="210" height="80" rx="6"/><text class="pv-label" x="940" y="76">checkVisual()</text><text class="pv-note" x="940" y="100">headless Chrome, 45 s cap</text></g>
+      <g data-pv-node><rect class="pv-node" x="920" y="230" width="210" height="80" rx="6"/><text class="pv-label" x="940" y="266">Chrome</text><text class="pv-note" x="940" y="290">issues + screenshots</text></g>
+    </svg>
+  </div>
+  <figcaption>The accent path is the part that must succeed. Dashed = the check is skipped when Chrome is missing, cancelled or slow. Source: <code>index.ts</code> execute(), <code>core.ts</code> saveVisual().</figcaption>
+</figure>
+<section class="pv-section">
+  <h2>What each stage can reject</h2>
+  <div class="pv-scroll" tabindex="0" role="region" aria-label="Stage outcomes, scroll horizontally">
+  <table class="pv-table">
+    <thead><tr><th>Stage</th><th>Fails when</th><th>Result for the agent</th><th>Page saved?</th></tr></thead>
+    <tbody>
+      <tr><td><code>validate()</code></td><td>Empty title or body, body over 1 MB, a full document</td><td>Error naming the rule</td><td><span class="pv-chip risk">no</span></td></tr>
+      <tr><td><code>serve()</code></td><td>Port held by another program or directory</td><td>URL plus a file path to open</td><td><span class="pv-chip ok">yes</span></td></tr>
+      <tr><td><code>checkVisual()</code></td><td>No Chrome, cancel, 45 s timeout</td><td>"Visual check skipped" and the reason</td><td><span class="pv-chip ok">yes</span></td></tr>
+      <tr><td><code>checkVisual()</code></td><td>Layout, drawing or content defects</td><td>Up to 15 issues and screenshots</td><td><span class="pv-chip warn">yes, as a draft</span></td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+<p class="pv-sources">Read from <code>pi/agent/extensions/pi-visual/core.ts</code>, <code>index.ts</code> and <code>check.ts</code> at commit 1e90768.</p>

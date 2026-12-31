@@ -2,7 +2,7 @@
 <div class="pv-columns">
   <figure class="pv-figure">
     <p class="pv-eyebrow">Before · direct call</p>
-    <div class="pv-scroll" tabindex="0" role="region" aria-label="Before: direct call, scroll horizontally">
+    <div class="pv-scroll" aria-label="Before: direct call, scroll horizontally">
       <svg class="pv-diagram" viewBox="0 0 440 210" role="img" aria-label="API calls worker directly. No retry path is shown.">
         <defs><marker id="direct-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1L9 5L0 9" fill="none" stroke="var(--soft)" stroke-width="1.5"/></marker></defs>
         <path class="pv-edge" d="M130 85H310" marker-end="url(#direct-arrow)"/>
@@ -15,7 +15,7 @@
   </figure>
   <figure class="pv-figure">
     <p class="pv-eyebrow">After · queued work</p>
-    <div class="pv-scroll" tabindex="0" role="region" aria-label="After: queued work with retry, scroll horizontally">
+    <div class="pv-scroll" aria-label="After: queued work with retry, scroll horizontally">
       <svg class="pv-diagram" viewBox="0 0 440 210" role="img" aria-label="API enqueues work. Worker takes it. A failure returns work to the queue for retry.">
         <defs><marker id="queue-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1L9 5L0 9" fill="none" stroke="var(--soft)" stroke-width="1.5"/></marker></defs>
         <g marker-end="url(#queue-arrow)">

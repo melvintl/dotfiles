@@ -312,3 +312,25 @@ Config lives in `~/myprojects/dotfiles/pi/agent/` and is symlinked into
   as typed, so a quoted flag bypasses flag-based rules.
   `git hash-object "-w" f` is allowed and writes one unreferenced blob;
   `rm "-rf" x` asks instead of being denied.
+- 2026-12-30: pi-visual now registers six tools instead of one. `edit_ui`,
+  `read_ui`, `list_ui` and `feedback_ui` are allowed like `render_ui`: they
+  only read or write pages inside the visuals directory. `delete_ui` asks: it
+  moves a page to a trash folder kept 30 days, but the user should see a
+  delete. `render_ui`/`edit_ui` can read files from disk (`file`, `files`)
+  outside the `read` tool, so the extension itself refuses the credential
+  paths the `path` rules deny (`refuseSecretPath` in `pi-visual/core.ts`);
+  keep the two lists in step. The page server now runs as a detached process
+  that outlives the session (stop it with `/visuals stop`); it binds
+  127.0.0.1 only, answers only for localhost and the `PI_VISUAL_URL` host, and
+  serves each page sandboxed.
+- 2026-12-30: pi-visual's credential filter no longer keeps its own copy of
+  the deny list. `refuseSecretPath` reads the `path` rules from
+  `pi-permission-system/config.json` and `config.local.json` (last matching
+  rule wins, as in the permission system), so `prod.env` and
+  `app.env.production` are refused like `.env`, and a new deny rule there
+  applies to `file`/`files` with no change here. A short built-in list stays
+  as a floor for when the config is missing. `delete_ui` now needs the exact
+  page id (words from a title are refused), and `/visuals restore` brings a
+  deleted page back; the tool still asks. The detached page server is started
+  with only `PI_VISUAL_*` and `PATH` in its environment and no longer exits
+  after 72 idle hours unless `PI_VISUAL_IDLE_HOURS` is set.

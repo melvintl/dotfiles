@@ -1,0 +1,94 @@
+<!-- title: Graphs with pairs and cycles | summary: pv.graph on a two-way pair, a returning cycle, a decision tree, a state machine and a ranked pipeline. -->
+<p class="pv-lead"><strong>A job is retried at most three times, then parked.</strong> Only a worker ack moves it to done.</p>
+<figure class="pv-figure" id="jobs"><figcaption>Job states. A failed attempt returns the job to queued until the third failure parks it.</figcaption></figure>
+<script>
+pv.graph("#jobs", {
+  label: "A job moves from queued to running to done; a failure returns it to queued up to three times, then it is parked.",
+  nodes: [
+    { id: "queued", label: "queued", shape: "pill" }, { id: "running", label: "running", shape: "pill", key: true },
+    { id: "done", label: "done", shape: "pill", tone: "green" }, { id: "parked", label: "parked", shape: "pill", tone: "red", note: "needs a human" }
+  ],
+  edges: [
+    { from: "queued", to: "running", label: "worker takes" }, { from: "running", to: "done", label: "ack", key: true },
+    { from: "running", to: "queued", label: "fails, attempt < 3" }, { from: "running", to: "parked", label: "fails, attempt 3" },
+    { from: "parked", to: "queued", label: "manual retry", async: true }
+  ]
+});
+</script>
+
+<section class="pv-section">
+<h2>A retry decision has three exits</h2>
+<figure class="pv-figure" id="tree"><figcaption>Only idempotent requests are retried, and only while budget remains.</figcaption></figure>
+</section>
+
+<section class="pv-section">
+<h2>An order can loop between two states</h2>
+<figure class="pv-figure" id="states"><figcaption>Payment retry is the only cycle; cancelled and delivered are final.</figcaption></figure>
+</section>
+
+<section class="pv-section">
+<h2>The build pipeline fans out and back in</h2>
+<figure class="pv-figure" id="pipe"><figcaption>Three test jobs run in parallel between build and publish.</figcaption></figure>
+</section>
+<script>
+pv.graph("#tree", {
+  label: "A failed request is retried only if it is idempotent and the retry budget is not spent; otherwise the error is returned.",
+  direction: "down",
+  nodes: [
+    { id: "fail", label: "Request failed", shape: "pill", key: true },
+    { id: "idem", label: "Idempotent?", note: "GET, PUT, DELETE or has a key" },
+    { id: "budget", label: "Retry budget left?", note: "at most 10% extra calls" },
+    { id: "retry", label: "Retry with backoff", tone: "green" },
+    { id: "err1", label: "Return the error", note: "a repeat could charge twice", tone: "red" },
+    { id: "err2", label: "Return the error", note: "protect the service", tone: "red" },
+  ],
+  edges: [
+    { from: "fail", to: "idem" },
+    { from: "idem", to: "budget", label: "yes" },
+    { from: "idem", to: "err1", label: "no" },
+    { from: "budget", to: "retry", label: "yes" },
+    { from: "budget", to: "err2", label: "no" },
+  ],
+});
+pv.graph("#states", {
+  label: "An order moves from placed to paid to shipped to delivered; a failed payment returns to awaiting payment; it can be cancelled before shipping.",
+  nodes: [
+    { id: "placed", label: "Placed", shape: "pill", key: true },
+    { id: "await", label: "Awaiting payment", shape: "pill" },
+    { id: "paid", label: "Paid", shape: "pill" },
+    { id: "failed", label: "Payment failed", shape: "pill", tone: "red" },
+    { id: "shipped", label: "Shipped", shape: "pill" },
+    { id: "delivered", label: "Delivered", shape: "pill", tone: "green" },
+    { id: "cancelled", label: "Cancelled", shape: "pill", tone: "soft" },
+  ],
+  edges: [
+    { from: "placed", to: "await", label: "checkout" },
+    { from: "await", to: "paid", label: "charge succeeds" },
+    { from: "await", to: "failed", label: "charge declined" },
+    { from: "failed", to: "await", label: "customer retries" },
+    { from: "paid", to: "shipped", label: "warehouse ships" },
+    { from: "shipped", to: "delivered", label: "courier confirms" },
+    { from: "await", to: "cancelled", label: "times out after 24 h" },
+    { from: "paid", to: "cancelled", label: "customer cancels" },
+  ],
+});
+pv.graph("#pipe", {
+  label: "Checkout, build, three parallel test jobs, then publish and deploy.",
+  nodes: [
+    { id: "co", label: "Checkout", rank: 0 },
+    { id: "build", label: "Build", note: "4 min", rank: 1, key: true },
+    { id: "unit", label: "Unit tests", note: "2 min", rank: 2 },
+    { id: "int", label: "Integration tests", note: "9 min", rank: 2 },
+    { id: "lint", label: "Lint and types", note: "1 min", rank: 2 },
+    { id: "pub", label: "Publish image", rank: 3, shape: "store" },
+    { id: "deploy", label: "Deploy to staging", rank: 4 },
+  ],
+  edges: [
+    { from: "co", to: "build" },
+    { from: "build", to: "unit" }, { from: "build", to: "int" }, { from: "build", to: "lint" },
+    { from: "unit", to: "pub" }, { from: "int", to: "pub", label: "gates", key: true }, { from: "lint", to: "pub" },
+    { from: "pub", to: "deploy", label: "on main only" },
+  ],
+});
+const svc = (id, label, group, extra = {}) => ({ id, label, group, ...extra });
+</script>

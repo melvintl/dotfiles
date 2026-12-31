@@ -88,6 +88,11 @@
     "lsp_diagnostics": "allow",
     "lsp_fix": "allow",
     "render_ui": "allow",
+    "edit_ui": "allow",
+    "read_ui": "allow",
+    "list_ui": "allow",
+    "feedback_ui": "allow",
+    "delete_ui": "ask",
     "tool_search": "allow",
 
     "bash": {

@@ -1,0 +1,9 @@
+<figure class="pv-figure" id="g1"><figcaption>Unknown id.</figcaption></figure>
+<figure class="pv-figure" id="g2"><figcaption>No label.</figcaption></figure>
+<figure class="pv-figure" id="g4"><figcaption>Typo in field names (source/target, name).</figcaption></figure>
+<script>
+pv.graph("#g1", { label: "x", nodes: [{ id: "a", label: "A" }], edges: [{ from: "a", to: "b" }] });
+pv.graph("#g2", { nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }], edges: [{ from: "a", to: "b" }] });
+pv.graph("#g3-missing", { label: "x", nodes: [{ id: "a", label: "A" }], edges: [] });
+pv.graph("#g4", { label: "x", nodes: [{ id: "a", name: "A" }, { id: "b", name: "B" }], edges: [{ source: "a", target: "b" }] });
+</script>

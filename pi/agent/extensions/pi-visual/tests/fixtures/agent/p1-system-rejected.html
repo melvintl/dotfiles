@@ -1,0 +1,67 @@
+<p class="pv-lead"><strong>render_ui saves first, checks second.</strong> The page is on disk and listed in the index before Chrome ever opens it, so a failed check never loses the page.</p>
+<figure class="pv-figure" id="overview">
+  <figcaption>One render_ui call: the body is validated and wrapped by core.ts, served by server.ts, then loaded twice by check.ts, which sends issues and screenshots back to the model.</figcaption>
+</figure>
+<script>
+pv.graph("#overview", {
+  label: "The model calls render_ui; core.ts validates and writes the page and index; server.ts serves it; check.ts loads it in headless Chrome and returns issues and screenshots.",
+  groups: [{ id: "pi", label: "pi process" }, { id: "disk", label: "~/.pi/agent/visuals" }, { id: "chrome", label: "Headless Chrome, temp profile" }],
+  nodes: [
+    { id: "model", label: "Model", note: "title, summary, html" },
+    { id: "tool", label: "render_ui", note: "index.ts execute()", group: "pi", key: true },
+    { id: "core", label: "saveVisual", note: "core.ts: validate, shell, CSP", group: "pi" },
+    { id: "server", label: "serve", note: "server.ts on 127.0.0.1", group: "pi" },
+    { id: "check", label: "checkVisual", note: "check.ts over CDP pipe", group: "pi" },
+    { id: "page", label: "2026-…-slug.html", group: "disk", shape: "store" },
+    { id: "index", label: "index.html", note: "rebuilt each save", group: "disk", shape: "store" },
+    { id: "tab", label: "Page at 390 and 1280px", note: "reduced motion", group: "chrome" }
+  ],
+  edges: [
+    { from: "model", to: "tool", label: "1. calls", key: true },
+    { from: "tool", to: "core", label: "2. saves" },
+    { from: "core", to: "page", label: "writes" },
+    { from: "core", to: "index", label: "rewrites" },
+    { from: "tool", to: "server", label: "3. ensures" },
+    { from: "server", to: "page", label: "reads on GET" },
+    { from: "tool", to: "check", label: "4. checks" },
+    { from: "check", to: "tab", label: "navigates file://" },
+    { from: "check", to: "model", label: "5. issues + PNGs", key: true }
+  ]
+});
+</script>
+<section class="pv-section">
+  <h2>Validation rejects whole documents, not bad markup</h2>
+  <figure class="pv-figure" id="validate">
+    <figcaption>validate() in core.ts has five exits; only the last one saves.</figcaption>
+  </figure>
+  <script>
+  pv.graph("#validate", {
+    label: "validate rejects an empty title, empty html, a long summary, a body over one megabyte and document-level tags; anything else is saved.",
+    direction: "down",
+    nodes: [
+      { id: "in", label: "title, summary, html", shape: "pill" },
+      { id: "t", label: "title or html empty?" },
+      { id: "s", label: "summary over 240 chars?" },
+      { id: "b", label: "html over 1,000,000 bytes?" },
+      { id: "d", label: "contains <html>, <head>, <body>?" },
+      { id: "err", label: "throws Error", note: "model sees the message", tone: "red" },
+      { id: "ok", label: "pageShell + write", key: true }
+    ],
+    edges: [
+      { from: "in", to: "t" }, { from: "t", to: "s", label: "no" }, { from: "s", to: "b", label: "no" },
+      { from: "b", to: "d", label: "no" }, { from: "d", to: "ok", label: "no" },
+      { from: "t", to: "err", label: "yes" }, { from: "s", to: "err", label: "yes" },
+      { from: "b", to: "err", label: "yes" }, { from: "d", to: "err", label: "yes" }
+    ]
+  });
+  </script>
+  <p>The body is not parsed. Unclosed tags, duplicate ids and scripts that throw all pass validation and are caught, if at all, by the browser check. The document-tag test is a regular expression over the raw string (<code>core.ts:117</code>), so it also fires on those tags inside a script string.</p>
+  <p>The file name is the local date, the time to the minute and a slug of the title (<code>core.ts:158</code>). A second page with the same title in the same minute gets a <code>-2</code> suffix. Nothing is ever overwritten: every call makes a new file and a new index row.</p>
+</section>
+<section class="pv-section">
+  <h2>The check loads the page twice and hides the prose once</h2>
+  <p>checkVisual starts Chrome with <code>--remote-debugging-pipe</code> and a throwaway profile, then navigates to the saved file at 390px and again at 1280px. Findings at 390px become notes; findings at 1280px become issues. At 1280px it also runs a geometry pass (text on lines, lines through boxes) and a content pass (figures with no drawing, sections over 150 words of prose).</p>
+  <p>After the first-screen capture, hideProse() sets <code>display:none</code> on everything that is not a figure, drawing, table or heading, and the page is captured again in slices of 1400px, at most four. Those figures-only images are what the skill asks the model to judge.</p>
+  <p>If Chrome is missing, the call is cancelled or 45 seconds pass, the result is <code>status: "skipped"</code> with a reason, and the tool text says so. The page stays published.</p>
+</section>
+<p class="pv-sources">Sources: pi/agent/extensions/pi-visual/index.ts:78-95, core.ts:108-165, check.ts:366-524.</p>

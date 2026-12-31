@@ -1,0 +1,52 @@
+<!-- title: Dotfiles setup map | summary: make setup links the repo into HOME; pi and Claude read their config through those links, so edits are live. -->
+<p class="pv-lead"><strong>Setup only makes links.</strong> Every tool then reads the repo through its link, which is why an edit to a tracked file changes the running machine at once.</p>
+<figure class="pv-figure" id="dot-map">
+  <figcaption>Select a node to see only what it links or reads. Purple dashed = symlink made by setup; grey = read at runtime. Simplified from README.md and AGENTS.md.</figcaption>
+</figure>
+<script>
+pv.graph("#dot-map", {
+  label: "make setup symlinks shell, tmux, git, Neovim, pi and Claude configuration from the repository into the home directory; each tool reads its configuration through the link.",
+  explore: true,
+  groups: [
+    { id: "repo", label: "Repository" },
+    { id: "home", label: "Home directory" },
+    { id: "pi", label: "~/.pi/agent", parent: "home" },
+    { id: "tools", label: "Running tools" }
+  ],
+  kinds: {
+    link: { label: "symlink made by setup", color: "purple", dashed: true },
+    read: { label: "read at runtime" }
+  },
+  nodes: [
+    { id: "make", label: "make setup", note: "Makefile targets", group: "repo", key: true },
+    { id: "rshell", label: "zshrc, tmux.conf, gitconfig", group: "repo" },
+    { id: "rnvim", label: "nvim/", group: "repo" },
+    { id: "rpi", label: "pi/agent/", note: "settings, extensions, APPEND_SYSTEM.md", group: "repo" },
+    { id: "rclaude", label: "claude/CLAUDE.md", group: "repo" },
+    { id: "hshell", label: "~/.zshrc, ~/.tmux.conf", group: "home" },
+    { id: "hnvim", label: "~/.config/nvim", group: "home" },
+    { id: "hclaude", label: "~/.claude/CLAUDE.md", group: "home" },
+    { id: "psettings", label: "settings.json", group: "pi" },
+    { id: "pext", label: "extensions/", note: "pi-visual, permission system", group: "pi" },
+    { id: "local", label: "~/*.local", note: "identity and secrets, untracked", group: "home", shape: "store", tone: "yellow" },
+    { id: "zsh", label: "zsh + tmux", group: "tools", shape: "pill" },
+    { id: "nvim", label: "Neovim", group: "tools", shape: "pill" },
+    { id: "pibin", label: "pi", group: "tools", shape: "pill" },
+    { id: "cc", label: "Claude Code", group: "tools", shape: "pill" }
+  ],
+  edges: [
+    { from: "make", to: "rshell", label: "links", kind: "link" },
+    { from: "rshell", to: "hshell", kind: "link" },
+    { from: "rnvim", to: "hnvim", kind: "link" },
+    { from: "rpi", to: "psettings", kind: "link" },
+    { from: "rpi", to: "pext", kind: "link" },
+    { from: "rclaude", to: "hclaude", kind: "link" },
+    { from: "zsh", to: "hshell", label: "sources", kind: "read" },
+    { from: "zsh", to: "local", label: "sources if present", kind: "read" },
+    { from: "nvim", to: "hnvim", label: "loads", kind: "read" },
+    { from: "pibin", to: "psettings", label: "loads at start", kind: "read" },
+    { from: "pibin", to: "pext", label: "loads, /reload", kind: "read" },
+    { from: "cc", to: "hclaude", label: "loads every session", kind: "read" }
+  ]
+});
+</script>
