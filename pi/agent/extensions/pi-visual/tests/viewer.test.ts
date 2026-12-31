@@ -25,24 +25,30 @@ pick.addEventListener("change", () => pv.store.set("choice", pick.value));
 	// A page published before large state travelled by the frame's name: its file carries the runtime of its day.
 	const oldTool = saveVisual(dir, { title: "Tool from before", kind: "app", html: `<output id="seen"></output><script>document.getElementById("seen").textContent = String(pv.store.get("big", "")).length + "/" + pv.store.get("n", 0); pv.store.set("n", pv.store.get("n", 0) + 1);</script>` });
 	const oldSource = readFileSync(oldTool.file, "utf8");
-	const oldPatched = oldSource.replace(/named: true/g, "named: false").replace("window.name.startsWith(NAMED)", "false");
-	if (oldPatched === oldSource || /named: true|startsWith\(NAMED\)/.test(oldPatched)) throw new Error("the runtime no longer has the lines this test turns off");
+	const oldPatched = oldSource.replace(/named: true/g, "named: false").replace("/^pv-store:([A-Za-z0-9]+):/.exec(", "/^never$/.exec(");
+	if (oldPatched === oldSource || /named: true|\^pv-store:\(/.test(oldPatched)) throw new Error("the runtime no longer has the lines this test turns off");
 	writeFileSync(oldTool.file, oldPatched);
 	// Blocks that must stay whole leave a gap at the foot of each sheet: 12 blocks of 400px are 6 sheets, not 5.
 	const gaps = saveVisual(dir, { title: "Blocks kept whole", kind: "document", html: `<p class="pv-lead">Lead.</p>${Array.from({ length: 12 }, (_, i) => `<pre style="height:400px">block ${i + 1}</pre>`).join("")}<p id="end">The last line.</p>` });
 	const prose = saveVisual(dir, { title: "Prose", kind: "document", html: `<p id="long">${"Request volume varied by less than six percent over the month, so load does not explain the change in the error rate. ".repeat(5)}</p><blockquote><p>We ship on Friday.</p><cite>The release note</cite></blockquote><div style="width:260px"><fieldset><legend>Endpoint</legend><select><option>GET /prices/with/a/very/long/path/that/would/stick/out/of/a/narrow/panel</option></select></fieldset></div>` });
 	const deck = saveVisual(dir, { title: "Four slides", kind: "deck", html: [1, 2, 3, 4].map((n) => `<section class="pv-slide"><h2>Slide ${n}</h2><p>Point ${n}.</p></section>`).join("") });
 	// O3-1, O3-6: small values, events one step apart, more series than colours, grouped bars too narrow for every value.
+	// O4-2: in the layout with label room, every label is on the same side of its own line.
+	const saga = saveVisual(dir, { title: "Saga", kind: "explainer", html: `<figure class="pv-figure" id="saga"><figcaption>An orchestrator calls three services and compensates.</figcaption></figure>
+<script>pv.graph("#saga", { label: "A saga.", nodes: [{ id: "o", label: "Orchestrator", key: true }, { id: "i", label: "Inventory" }, { id: "p", label: "Payments" }, { id: "s", label: "Shipping" }],
+  edges: [{ from: "o", to: "i", label: "reserve" }, { from: "i", to: "o", label: "reserved" }, { from: "o", to: "p", label: "charge" }, { from: "p", to: "o", label: "declined" }, { from: "o", to: "i", label: "release (compensate)" }, { from: "o", to: "s", label: "ship" }, { from: "s", to: "o", label: "label printed" }] });</script>` });
 	const charts3 = saveVisual(dir, { title: "Charts 3", kind: "document", html: `
 <figure class="pv-figure" id="tiny"><figcaption>Error rate by day.</figcaption></figure>
 <div class="pv-columns"><p>Beside the chart.</p><figure class="pv-figure" id="half"><figcaption>A long series name in half the width.</figcaption></figure></div>
 <figure class="pv-figure" id="events"><figcaption>Three changes in three days.</figcaption></figure>
+<figure class="pv-figure" id="events4"><figcaption>Four changes, two of them a day apart, one at the right edge.</figcaption></figure>
 <figure class="pv-figure" id="nine"><figcaption>Nine regions.</figcaption></figure>
 <figure class="pv-figure" id="grouped"><figcaption>Four series in twelve groups.</figcaption></figure>
 <script>
 pv.chart("#half", { label: "Half", x: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], series: [{ name: "requests answered from the regional cache without touching the origin", values: [1200000, 1300000, 1250000, 1400000, 1500000, 1450000, 1600000] }, { name: "requests that had to go back to the origin servers in another region", values: [200000, 210000, 190000, 220000, 230000, 210000, 240000] }] });
 pv.chart("#tiny", { label: "Error rate", x: ["Mon", "Tue", "Wed", "Thu"], series: [{ name: "errors", values: [0.001, 0.002, 0.004, 0.003] }] });
 pv.chart("#events", { label: "Latency", x: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"], series: [{ name: "p95", values: [9, 8, 7, 6, 6, 5, 5, 5, 4, 4, 4, 4] }], marks: [{ x: "3", label: "cache on" }, { x: "4", label: "region 2 added" }, { x: "5", label: "pool doubled" }] });
+pv.chart("#events4", { label: "Latency", x: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14"], series: [{ name: "p95", values: [9, 8, 7, 6, 6, 5, 5, 5, 4, 4, 4, 4, 4, 4] }], marks: [{ x: "2", label: "baseline starts" }, { x: "3", label: "deploy 41" }, { x: "5", label: "cache on" }, { x: "6", label: "second region" }, { x: "14", label: "freeze" }] });
 pv.chart("#nine", { label: "Requests by region", x: ["Mon", "Tue", "Wed"], series: Array.from({ length: 9 }, (_, i) => ({ name: "region " + (i + 1), values: [10 + i * 7, 14 + i * 7, 12 + i * 7] })) });
 pv.chart("#grouped", { type: "bar", label: "Grouped", x: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], series: [{ name: "a", values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] }, { name: "b", values: [120000, 130000, 125000, 99000, 101000, 140000, 150000, 160000, 170000, 180000, 190000, 200000] }, { name: "c", values: [5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5] }, { name: "d", values: [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7] }] });
 </script>` });
@@ -155,6 +161,34 @@ for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] 
 			const oldKept = await tab.eval<number>(`(localStorage.getItem("pv-store:${oldTool.id}") || "").length`);
 			const oldTold = await tab.eval<string>(`document.getElementById("status").textContent`);
 			check(await oldSeen() === "0/0" && oldKept > 1700000 && /published before large saved state/.test(oldTold), "past what an address carries, such a page opens without its state, the state stays stored, and the reader is told", { seen: await oldSeen(), oldKept, oldTold });
+			// E4-1: what that page saves meanwhile does not replace the kept state, and its next version (today's runtime) gets the state back.
+			await tab.frame(oldTool.name, `pv.store.set("n", 99)`);
+			await wait(400);
+			const oldStill = await tab.eval<number>(`(localStorage.getItem("pv-store:${oldTool.id}") || "").length`);
+			editVisual(dir, { page: oldTool.id, baseVersion: 1, edits: [{ old_text: `<output id="seen"></output>`, new_text: `<output id="seen"></output><p id="v2">second version</p>` }] });
+			const oldBack = await until(async () => (await tab.frame<string>(oldTool.name, `(document.getElementById("v2") ? "v2 " : "") + document.getElementById("seen")?.textContent`).catch(() => "")) === "v2 1700000/2", 8000);
+			await wait(500);
+			const oldAfter = await tab.eval<number>(`(localStorage.getItem("pv-store:${oldTool.id}") || "").length`);
+			check(oldStill === oldKept && oldBack && oldAfter >= oldKept, "what the old page saves meanwhile does not replace the kept state, and the page's next version opens with it", { oldKept, oldStill, oldAfter, seen: await tab.frame<string>(oldTool.name, `document.getElementById("seen")?.textContent`).catch(() => "") });
+			// E4-1: the same when the viewer has no record that a page can take large state (a new browser profile, a dropped record).
+			await tab.eval(`localStorage.removeItem("pv-named")`);
+			await tab.goto(`${base}/${oldTool.id}`);
+			await wait(1200);
+			const noRecord = await tab.frame<string>(oldTool.name, `document.getElementById("seen")?.textContent`).catch(() => "");
+			const noRecordKept = await tab.eval<number>(`(localStorage.getItem("pv-store:${oldTool.id}") || "").length`);
+			check(noRecord === "1700000/3" && noRecordKept >= oldKept, "without the viewer's record of what the page can take, large state still arrives and stays stored", { noRecord, noRecordKept });
+			// E4-2: a page that moves itself inside the frame (a link to ?tab=2, a reload) starts from the state as it was left.
+			await tab.goto(`${base}/${tool.id}`);
+			await tab.frame(tool.name, `(pv.store.set("big", "y".repeat(600000)), pv.store.set("probe", 7), location.search = "?tab=2")`);
+			await until(async () => (await tab.frame<string>(tool.name, `location.search`).catch(() => "")) === "?tab=2", 5000);
+			await wait(500);
+			const moved = await seen();
+			await tab.frame(tool.name, `pv.store.set("probe", 8)`);
+			await wait(400);
+			await tab.goto(`${base}/${tool.id}`);
+			check(moved === "three/7:600000" && await seen() === "three/8:600000", "a page that navigates itself inside the viewer keeps its saved state, and what it saves afterwards is kept whole", { moved, after: await seen() });
+			await tab.frame(tool.name, `(pv.store.remove("big"), pv.store.set("probe", 123))`);
+			await wait(300);
 			check(readNotes(dir, report.id)[0].delivered === undefined, "the viewer does not claim delivery before a session took the note");
 
 			// A deck answers the arrow keys straight after load, with focus wherever the browser put it.
@@ -214,16 +248,42 @@ for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] 
 			check(!drawn.neg.ticks.some((tick) => /^-0/.test(tick)) && drawn.neg.ticks.includes("0") && !drawn.neg.clash, "a bar chart with negatives has no \"-0\" tick and no value printed over an x label", drawn.neg);
 			check(new Set(drawn.lines.strokes).size === 3 && drawn.lines.strokes[2] === "var(--orange)", "series without a colour skip the colour another series named", drawn.lines.strokes);
 			check(drawn.lines.mark.includes("cache on") && drawn.refused.length === 2 && /takes y/.test(drawn.refused[0]) && /not one of the x labels/.test(drawn.refused[1]), "marks: [{ x }] marks an event on the x axis, and a mark that cannot be drawn is refused", drawn);
+			await tab.goto(`${base}/${saga.name}`, { width: 1280, height: 900, settle: 900 });
+			const sides = await tab.eval<{ label: string; left: number; right: number }[]>(`(() => {
+				const points = [];
+				for (const path of document.querySelectorAll("#saga path.pv-edge")) {
+					const total = path.getTotalLength();
+					const ctm = path.getScreenCTM();
+					for (let at = 0; at <= total; at += 2) { const p = path.getPointAtLength(at).matrixTransform(ctm); points.push(p); }
+				}
+				return [...document.querySelectorAll("#saga .pv-edge-label")].map((el) => {
+					const r = el.getBoundingClientRect();
+					const level = points.filter((p) => p.y > r.top + 2 && p.y < r.bottom - 2);
+					return { label: el.textContent, left: Math.min(999, ...level.filter((p) => p.x < r.left).map((p) => r.left - p.x)), right: Math.min(999, ...level.filter((p) => p.x > r.right).map((p) => p.x - r.right)) };
+				});
+			})()`);
+			check(sides.length === 7 && (sides.every((side) => side.right < side.left) || sides.every((side) => side.left < side.right)), "in a drawing with label room, every label sits on the same side of its nearest line", sides);
 			await tab.goto(`${base}/${charts3.name}`, { width: 1280, height: 900, settle: 600 });
-			const drawn3 = await tab.eval<{ ticks: string[]; overlap: number; lines: string[]; values: number; bars: number }>(`(() => {
+			const drawn3 = await tab.eval<{ ticks: string[]; overlap: number; crossed: string[]; lines: string[]; values: number; bars: number }>(`(() => {
 				const rect = (el) => el.getBoundingClientRect();
 				const hit = (a, b) => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
 				const names = [...document.querySelectorAll("#events .pv-chart-label")].map(rect);
 				let overlap = 0;
 				names.forEach((a, i) => names.slice(i + 1).forEach((b) => { if (hit(a, b)) overlap++; }));
+				// O4-1: no event's rule passes through another event's name.
+				const crossed = [];
+				for (const id of ["events", "events4"]) {
+					const labels = [...document.querySelectorAll("#" + id + " .pv-chart-label")].map((el) => ({ text: el.textContent, r: rect(el) }));
+					const rules = [...document.querySelectorAll("#" + id + " .pv-chart-mark")].map(rect).filter((r) => r.width < 2);
+					for (const label of labels) for (const rule of rules) if (rule.left > label.r.left + 2 && rule.left < label.r.right - 2 && rule.top < label.r.bottom - 2 && rule.bottom > label.r.top + 2) crossed.push(label.text);
+					names.length = 0;
+					const all = labels.map((label) => label.r);
+					all.forEach((a, i) => all.slice(i + 1).forEach((b) => { if (hit(a, b)) overlap++; }));
+				}
 				return {
 					ticks: [...document.querySelectorAll('#tiny [data-pv-axis="value"]')].map((el) => el.textContent),
 					overlap,
+					crossed,
 					lines: [...document.querySelectorAll("#nine .pv-chart-line")].map((el) => el.getAttribute("stroke") + (el.classList.contains("is-dashed") ? " dashed" : "")),
 					values: document.querySelectorAll("#grouped .pv-chart-value").length,
 					bars: document.querySelectorAll("#grouped svg rect").length,
@@ -234,6 +294,7 @@ for (const spec of [{ type: "hbar", x: ["a"], series: [{ name: "s", values: [1] 
 			check(wide.scroll <= wide.inner && wide.table === 8, "the chart's hidden data table does not widen the page at 1024px, and is still there for a screen reader", wide);
 			check(drawn3.ticks.length >= 3 && new Set(drawn3.ticks).size === drawn3.ticks.length && drawn3.ticks.includes("0.001"), "no two ticks of a y axis have the same text when the values are 0.001 to 0.004", drawn3.ticks);
 			check(drawn3.overlap === 0, "the names of three events one step apart do not print over each other", drawn3.overlap);
+			check(drawn3.crossed.length === 0, "and no event's rule passes through another event's name", drawn3.crossed);
 			check(drawn3.lines.length === 9 && new Set(drawn3.lines).size === 9, "nine lines are told apart: the colours that repeat are dashed", drawn3.lines);
 			check(drawn3.bars === 48 && (drawn3.values === 0 || drawn3.values === 48), "grouped bars carry a value on every bar or on none", drawn3);
 			await tab.goto(`${base}/${charts.name}`, { width: 1024, height: 800, settle: 600 });

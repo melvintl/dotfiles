@@ -1,0 +1,92 @@
+{
+	"name": "checkout across a trust boundary, with zones",
+	"spec": {
+		"groups": [
+			{
+				"id": "vpc",
+				"label": "Our VPC"
+			},
+			{
+				"id": "ext",
+				"label": "Third parties"
+			}
+		],
+		"nodes": [
+			{
+				"id": "b",
+				"label": "Browser"
+			},
+			{
+				"id": "api",
+				"label": "API",
+				"group": "vpc",
+				"key": true
+			},
+			{
+				"id": "w",
+				"label": "Worker",
+				"group": "vpc"
+			},
+			{
+				"id": "db",
+				"label": "Orders DB",
+				"group": "vpc",
+				"shape": "store"
+			},
+			{
+				"id": "st",
+				"label": "Stripe",
+				"group": "ext"
+			},
+			{
+				"id": "ml",
+				"label": "Mail provider",
+				"group": "ext"
+			}
+		],
+		"edges": [
+			{
+				"from": "b",
+				"to": "api",
+				"label": "POST /checkout"
+			},
+			{
+				"from": "api",
+				"to": "st",
+				"label": "create payment intent"
+			},
+			{
+				"from": "st",
+				"to": "api",
+				"label": "client secret"
+			},
+			{
+				"from": "api",
+				"to": "b",
+				"label": "client secret"
+			},
+			{
+				"from": "st",
+				"to": "api",
+				"label": "webhook: paid",
+				"async": true
+			},
+			{
+				"from": "api",
+				"to": "db",
+				"label": "marks paid"
+			},
+			{
+				"from": "api",
+				"to": "w",
+				"label": "enqueue receipt",
+				"async": true
+			},
+			{
+				"from": "w",
+				"to": "ml",
+				"label": "send receipt"
+			}
+		]
+	}
+}

@@ -99,7 +99,9 @@ const VIEWER_JS = String.raw`
 	const STORE_IN_ADDRESS = 60000;
 	const STORE_LIMIT = 2000000;
 	let storeWarned = false;
-	let byName = false;
+	let handover = "address";
+	let loadKey = "";
+	let retried = false;
 	const STORE_ADDRESS_MAX = 1500000;
 	// The first version of this page seen to read large state from the frame's name (it says so when ready).
 	// Kept for all pages under one key (page id to version), the 300 most recent.
@@ -115,7 +117,7 @@ const VIEWER_JS = String.raw`
 	const say = (text) => { $("status").textContent = text || ""; if (text) setTimeout(() => { if ($("status").textContent === text) $("status").textContent = ""; }, 6000); };
 	const send = (message) => frame.contentWindow?.postMessage(message, "*");
 
-	function load(version, keepPlace) {
+	function load(version, keepPlace, again) {
 		shown = version;
 		if (!keepPlace) place = { y: 0 };
 		// What pv.store saved travels in after "#pv-store=": the sandboxed page has no storage of its own,
@@ -126,19 +128,24 @@ const VIEWER_JS = String.raw`
 		// address over about 2 MB and would show a blank page. A page published before that was possible
 		// (its file carries the runtime it was made with) cannot read the name, so it keeps the address for
 		// as much as an address safely carries, and past that opens without its state, which stays stored.
-		const capable = namedSince > 0 && version >= namedSince;
-		const encoded = data.length <= STORE_IN_ADDRESS || !capable ? encodeURIComponent(data) : "";
-		const inAddress = data.length <= STORE_IN_ADDRESS || (!capable && encoded.length <= STORE_ADDRESS_MAX);
-		byName = !inAddress;
-		if (!inAddress || frame.name) {
+		// "again" is the second load of a page that turned out able to read the name after all.
+		const capable = Boolean(again) || (namedSince > 0 && version >= namedSince);
+		const small = data.length <= STORE_IN_ADDRESS;
+		const encoded = small || !capable ? encodeURIComponent(data) : "";
+		handover = small ? "address" : capable ? "name" : encoded.length <= STORE_ADDRESS_MAX ? "address" : "none";
+		// The key of this load: a save is taken only from a document that sends it back (see "pv-store" below).
+		loadKey = Math.random().toString(36).slice(2) + Date.now().toString(36);
+		retried = Boolean(again);
+		storeWarned = false;
+		if (handover !== "address" || frame.name) {
 			// A frame takes its name when it is made, so large data gets a frame of its own.
 			const next = frame.cloneNode(false);
 			next.removeAttribute("src");
-			next.name = inAddress || !capable ? "" : "pv-store:" + data;
+			next.name = handover === "name" ? "pv-store:" + loadKey + ":" + data : "";
 			frame.replaceWith(next);
 			frame = next;
 		}
-		frame.src = "/" + encodeURIComponent(page.name) + "?v=" + version + "&t=" + Date.now() + (inAddress ? "#pv-store=" + encoded : "");
+		frame.src = "/" + encodeURIComponent(page.name) + "?v=" + version + "&t=" + Date.now() + "&k=" + loadKey + (handover === "address" ? "#pv-store=" + encoded : "");
 		const url = new URL(location.href);
 		if (version === live) url.searchParams.delete("v"); else url.searchParams.set("v", version);
 		history.replaceState(null, "", url);
@@ -258,6 +265,13 @@ const VIEWER_JS = String.raw`
 					localStorage.setItem(namedKey, JSON.stringify(all));
 				} catch {}
 			}
+			// A page that can take its state by name and did not get this load's state (it was withheld because
+			// the viewer did not know the page could, or the document lost it): load it once more, with the state.
+			if (message.named && message.key !== loadKey && !retried) { load(shown, true, true); return; }
+			if (!message.named && handover !== "address" && !storeWarned) {
+				say("This page was published before large saved state was supported, so it opened without its saved state. The state is kept, and nothing this page saves replaces it. The next version of the page gets it back.");
+				storeWarned = true;
+			}
 			if (place.y) send({ type: "pv-restore", y: place.y, anchor: place.anchor });
 			pins();
 			if (noting) send({ type: "pv-note-mode", on: true });
@@ -280,14 +294,11 @@ const VIEWER_JS = String.raw`
 			}
 		}
 		else if (message.type === "pv-store") {
-			// What cannot be kept is said, once per size class, instead of the page quietly forgetting it on reload.
-			// A page published before large state was handed in by name never saw the data: what it saves now would
-			// replace the larger state with a fraction of it. Keep the stored state and say how to get it back.
-			if (byName && !message.named) {
-				if (!storeWarned) say("This page was published before large saved state was supported, so it opened without its saved state (which is kept). Any new version of the page brings it back.");
-				storeWarned = true;
-				return;
-			}
+			// A save replaces the stored state, so it is taken only from a document that was given that state:
+			// one that sends back the key of this load, or, for a page published before keys existed, one that
+			// was handed the state in its address. Anything else (state withheld, a document that started
+			// without it) would replace the reader's state with a fraction of it.
+			if (message.named ? message.key !== loadKey : handover !== "address") return;
 			let kept = false;
 			try { const text = JSON.stringify(message.data); if (text.length <= STORE_LIMIT) { localStorage.setItem(storeKey, text); kept = true; } } catch {}
 			if (!kept && !storeWarned) say("This page tried to save more than the viewer keeps (about 2 MB, or the browser's storage is full). What it saved before stays; the newer state is lost on reload.");

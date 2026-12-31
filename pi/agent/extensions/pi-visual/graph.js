@@ -185,6 +185,8 @@
 				"elk.layered.spacing.edgeEdgeBetweenLayers": "22",
 				"elk.partitioning.activate": String(spec.nodes.some((node) => Number.isInteger(node.rank))),
 				"elk.edgeLabels.placement": "CENTER",
+				// Every label on the same side of its own line, so the side tells the reader which line it names.
+				"elk.layered.edgeLabels.sideSelection": "ALWAYS_DOWN",
 				...variant,
 			},
 			children: [],
@@ -578,7 +580,12 @@
 			const width = layout.width + MARGIN * 2;
 			// Then sideways scrolling, and a drawing that leaves most of the figure empty.
 			const cost = q.cost + (fits(width) ? Math.max(0, width - room) * 1.5 : 1200 + (width - room) * 6) + Math.max(0, room * 0.5 - width) * 1.5 + layout.height * 0.15;
-			if (!best || cost < best.cost - 1) best = { built, layout, direction, cost, issues: q.issues, spots, width };
+			// A drawing with nothing to report is preferred to one with something, whatever their costs: the
+			// report is what the author is asked to fix, and "set direction" should not be the fix for a default.
+			// A drawing too wide for the figure is reported as well (it scrolls sideways), so it counts here.
+			const reported = q.issues.length + (fits(width) ? 0 : 1);
+			const fewer = best ? reported - best.reported : -1;
+			if (!best || fewer < 0 || (fewer === 0 && cost < best.cost - 1)) best = { built, layout, direction, cost, issues: q.issues, reported, spots, width };
 		};
 		// Labels are first set beside their lines in whatever room the layout left (the compact drawing).
 		// Where one finds no clear place (two boxes with a request and its reply, a fan of labelled edges),
@@ -587,7 +594,8 @@
 		const rounds = async (tight) => {
 			const fixed = spec.edgeLabels === "center" ? [true] : spec.edgeLabels === "beside" ? [false] : [false, true];
 			for (const layered of fixed) {
-				if (layered && fixed.length > 1 && !crowded()) break;
+				// Tried whenever the compact drawings all have something to report, crowded labels or not.
+				if (layered && fixed.length > 1 && !crowded() && !best.reported) break;
 				for (const direction of directions) for (const order of orders) await attempt(direction, order, tight, layered);
 			}
 		};

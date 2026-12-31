@@ -124,19 +124,35 @@
 		const plot = { x: left, y: 0, w: width - left - endLabels, h: 0 };
 		const band = plot.w / spec.x.length;
 		const X = (i) => (type === "line" ? plot.x + (spec.x.length === 1 ? plot.w / 2 : (i / (spec.x.length - 1)) * plot.w) : plot.x + band * (i + 0.5));
-		// Event names sit above the plot. Two that would print over each other take separate rows.
-		const rows = [];
+		// Event names sit above the plot, each beside the top of its own rule. A name takes the lowest row
+		// where it prints over no other name, where its rule (which rises through the rows below it) passes
+		// through no other name, and where no rule already drawn higher passes through it. Placed from the
+		// right, the later event keeps the row next to the plot and the earlier one steps up, so its rule
+		// rises to the left of the names below it.
 		const events = eventMarks.map((mark) => {
 			const x = X(spec.x.indexOf(mark.x));
 			if (!mark.label) return { mark, x, row: 0 };
 			const w = measure(mark.label, "600 14px");
 			const right = x + w + 6 > plot.x + plot.w;
-			const from = right ? Math.max(x, w) - w : x;
-			let row = rows.findIndex((taken) => taken.every(([a, b]) => from > b + 10 || from + w < a - 10));
-			if (row < 0) row = rows.push([]) - 1;
-			rows[row].push([from, from + w]);
-			return { mark, x, w, right, row };
+			return { mark, x, w, right, row: 0 };
 		});
+		const laid = [];
+		for (const event of events.filter((item) => item.mark.label).sort((a, b) => b.x - a.x)) {
+			const span = (row) => { const from = event.right ? Math.max(event.x, event.w) - event.w : event.x + (row ? 6 : 0); return [from, from + event.w]; };
+			const clear = (row) => {
+				const [from, to] = span(row);
+				return laid.every((other) => {
+					if (other.row === row) return from > other.to + 10 || to < other.from - 10;
+					if (other.row < row) return event.x < other.from - 4 || event.x > other.to + 4;
+					return other.x < from - 4 || other.x > to + 4;
+				});
+			};
+			let row = 0;
+			while (!clear(row) && row < events.length) row++;
+			event.row = row;
+			laid.push({ x: event.x, row, from: span(row)[0], to: span(row)[1] });
+		}
+		const rows = { length: laid.length ? Math.max(...laid.map((item) => item.row)) + 1 : 0 };
 		const top = (yAxis.label || rows.length ? 34 : 16) + Math.max(0, rows.length - 1) * 20;
 		plot.y = top;
 		plot.h = height - top - 40;

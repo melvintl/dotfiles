@@ -276,6 +276,16 @@ export async function run(): Promise<void> {
 	rmSync(r3Tree, { recursive: true, force: true });
 	const r3Main = claimNotes(r3Notes, { key: "main", session: "m", project: "shop", root: r3Root });
 	check(r3Main.length === 1 && r3Main[0].via === "project" && r3Main[0].before === undefined, "a session in the main checkout is given a note on a page made in a worktree, after the worktree is removed", r3Main.map((item) => item.via));
+	// E4-3: a page from before pages kept their project's path (it has the name and the directory) is matched by the repository of that directory.
+	const r4Old = saveVisual(r3Notes, { title: "Before roots", html: "<p>x</p>", origin: { cwd: r3Twin, project: "shop", session: "gone-2" } });
+	const r4MetaFile = join(r3Notes, "_pv", r4Old.id, "meta.json");
+	const r4Meta = JSON.parse(readFileSync(r4MetaFile, "utf8"));
+	delete r4Meta.root;
+	writeFileSync(r4MetaFile, JSON.stringify(r4Meta));
+	addNote(r3Notes, r4Old.id, { text: "on a page that has only a name and a directory" });
+	const r4Wrong = claimNotes(r3Notes, { key: "main-2", session: "m2", project: "shop", root: r3Root });
+	const r4Right = claimNotes(r3Notes, { key: "twin-2", session: "t2", project: "shop", root: projectRoot(r3Twin) });
+	check(r4Wrong.every((item) => item.page.id !== r4Old.id) && r4Right.some((item) => item.page.id === r4Old.id), "an older page that records only its project's name and directory goes to the repository of that directory, not to another of the same name", { wrong: r4Wrong.map((item) => item.page.id), right: r4Right.map((item) => item.page.id) });
 	// P3-4a (mutation N8): a peer that asks first does not take a note while the page's own session is running.
 	const r3Owned = saveVisual(r3Notes, { title: "Owner is running", html: "<p>x</p>", origin: { cwd: r3Repo, project: "shop", session: "owner-1" } });
 	touchSession(r3Notes, { key: "owner-key", session: "owner-1", project: "shop", root: r3Root });
@@ -366,6 +376,10 @@ export async function run(): Promise<void> {
 	// A3-2, E3-4: tag names and "id =" inside an attribute value or shown as text are not markup.
 	check(lintBody('<p aria-label="A <div> and a <table>" title="the id = 5 rule">x</p><p title="the id = 5 rule">y</p><p>Write <code>&lt;div id="a"&gt;</code> twice: <code>&lt;div id="a"&gt;</code></p><div data-note=\'<ul id="z">\' id="z"></div>').length === 0, "lintBody does not count tags or ids that are inside attribute values or escaped text", lintBody('<p aria-label="A <div> and a <table>" title="the id = 5 rule">x</p><p title="the id = 5 rule">y</p>'));
 	check(lintBody('<div id="a" title="x > y <div>"><div id="a"></div>').length === 2, "and still reports a repeated id and an unclosed block when attribute values hold > or tag names");
+	// E4-3, A4-2: text in <noscript>/<xmp> is not markup; a link for the reader is not a load; inline styles and handlers are.
+	check(lintBody('<noscript><div></noscript><xmp><section id="a"></xmp><p id="a">x</p>').length === 0, "text inside <noscript> and <xmp> is not counted as tags or ids", lintBody('<noscript><div></noscript><xmp><section id="a"></xmp><p id="a">x</p>'));
+	const r4Loads = loadingText('<a href="https://cdn.jsdelivr.net/npm/d3">d3 on the CDN</a><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0/dist/katex.min.css"><div style="background: url(https://cdn.jsdelivr.net/npm/pkg-a/x.png)"></div><button onclick="import(\'https://cdn.jsdelivr.net/npm/pkg-b\')">go</button>');
+	check(!r4Loads.includes("npm/d3") && r4Loads.includes("katex@0") && r4Loads.includes("npm/pkg-a/x.png") && r4Loads.includes("npm/pkg-b"), "a link the reader follows is not something the page loads; a <link>, an inline style url() and a handler's import() are", r4Loads);
 	const r3Loads = loadingText('<p>See <code>https://cdn.jsdelivr.net/npm/d3</code>.</p><script type="module">import x from "https://cdn.jsdelivr.net/npm/chart.js@4";</script><link href="https://unpkg.com/a.css">');
 	check(r3Loads.includes("npm/chart.js@4") && r3Loads.includes("unpkg.com/a.css") && !r3Loads.includes("npm/d3"), "loadingText keeps script text and src/href values, and leaves out URLs shown to the reader", r3Loads);
 

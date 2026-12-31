@@ -85,7 +85,7 @@ in-process and the tool result says the links stop with the session.
 | Path | Serves |
 |---|---|
 | `/` | The index: thumbnails, filter box, project filter, pin and delete, grouped by day |
-| `/<id>` | The viewer: the page in a frame, with notes, version picker, print, and reload on new versions. Printing it (the button, Cmd/Ctrl+P or the browser's menu) prints the page, every sheet (a deck on landscape sheets, one slide each). A reload or a new version keeps `pv.store` data and the reader's place. Keys go to the page, so a deck's arrows work at once; on a deck or mock the bar starts tucked into the corner, and Present (or F) shows the page full screen |
+| `/<id>` | The viewer: the page in a frame, with notes, version picker, print, and reload on new versions. Printing it (the button, Cmd/Ctrl+P or the browser's menu) prints the page, every sheet (a deck on landscape sheets, one slide each). A reload or a new version keeps `pv.store` data and the reader's place; so does a page that navigates itself inside the frame (a link to `?tab=2`). A save replaces the stored state only when it comes from a document that was given that state, so a page that opened without it never overwrites it. Keys go to the page, so a deck's arrows work at once; on a deck or mock the bar starts tucked into the corner, and Present (or F) shows the page full screen |
 | `/<id>.html`, `?v=N` | The page file, or a kept older version |
 | `/api/health`, `/api/pages`, `/api/page`, `/api/events` | Read API for the index and viewer (server-sent events for live reload) |
 | `/api/notes`, `/api/pin`, `/api/delete` | Write API |

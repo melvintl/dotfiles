@@ -291,7 +291,8 @@ function maskRawText(html: string): string {
 	let out = "";
 	let at = 0;
 	// A tag name ends at whitespace, "/" or ">": <script-loader> and <style-guide> are custom elements, not raw text.
-	const opener = /<!--|<(script|style|textarea|title)(?=[\s/>])[^>]*>/gi;
+	// <noscript> (scripts run here), <xmp>, <iframe>, <noembed> and <noframes> hold text too: the browser builds no elements from it.
+	const opener = /<!--|<(script|style|textarea|title|noscript|xmp|iframe|noembed|noframes)(?=[\s/>])[^>]*>/gi;
 	for (let match = opener.exec(html); match; match = opener.exec(html)) {
 		const start = match.index + match[0].length;
 		const tag = match[1]?.toLowerCase();
@@ -982,7 +983,11 @@ export function loadingText(html: string): string {
 	const parts: string[] = [];
 	tags.forEach((tag, i) => {
 		if (tag.closing) return;
-		for (const name of ["src", "href", "data", "srcset", "poster"]) if (tag.attrs.has(name)) parts.push(tag.attrs.get(name)!);
+		for (const name of ["src", "data", "srcset", "poster"]) if (tag.attrs.has(name)) parts.push(tag.attrs.get(name)!);
+		// href loads something on <link> (and SVG <image>, <use>); on <a> it is an address for the reader to follow.
+		if (tag.attrs.has("href") && tag.name !== "a" && tag.name !== "area" && tag.name !== "base") parts.push(tag.attrs.get("href")!);
+		// An inline style can load a url(), and an event handler can import().
+		for (const [name, value] of tag.attrs) if (name === "style" || name.startsWith("on")) parts.push(value);
 		if (tag.name === "script" || tag.name === "style") {
 			const close = tags.slice(i + 1).find((next) => next.closing && next.name === tag.name);
 			parts.push(html.slice(tag.end, close ? close.start : html.length));

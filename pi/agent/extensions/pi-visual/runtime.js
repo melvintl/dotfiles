@@ -85,19 +85,31 @@
 			if (carried && typeof carried === "object" && !Array.isArray(carried)) stored = carried;
 		} catch {}
 	};
-	if (framed && typeof window.name === "string" && window.name.startsWith(NAMED)) {
-		carry(window.name.slice(NAMED.length));
-		try { window.name = ""; } catch {}
-		if (location.hash.startsWith(HANDOVER)) try { history.replaceState(null, "", location.pathname + location.search); } catch {}
+	// Each load of the frame by the viewer comes with a key ("k" in the address, or in front of the data in
+	// the frame's name). The page sends it back with what it saves, so the viewer takes a save only from a
+	// document that was given the state it would replace. The page also keeps key and state in the frame's
+	// name, which stays when the page moves within the frame (a reload button, a link to ?tab=2): the next
+	// document starts from the state as it was left, not from nothing.
+	let handed = "";
+	const named = /^pv-store:([A-Za-z0-9]+):/.exec(framed && typeof window.name === "string" ? window.name : "");
+	if (framed && location.hash.startsWith(HANDOVER)) {
+		try { carry(decodeURIComponent(location.hash.slice(HANDOVER.length))); } catch {}
+		try { handed = new URLSearchParams(location.search).get("k") ?? ""; } catch {}
+		try { history.replaceState(null, "", location.pathname + location.search); } catch {}
+	} else if (named) {
+		carry(window.name.slice(named[0].length));
+		handed = named[1];
 	} else if (location.hash.startsWith(HANDOVER)) {
 		try { carry(decodeURIComponent(location.hash.slice(HANDOVER.length))); } catch {}
 		try { history.replaceState(null, "", location.pathname + location.search); } catch {}
 	} else if (!framed) {
 		try { stored = JSON.parse(local()?.getItem(`pv:${id}`) ?? "null") ?? stored; } catch {}
 	}
+	const remember = () => { if (handed) try { window.name = `${NAMED}${handed}:${JSON.stringify(stored)}`; } catch {} };
+	if (framed) remember();
 	const persist = () => {
 		// "named" tells the viewer this page can take large data by the frame's name (pages published earlier cannot).
-		if (framed) parent.postMessage({ type: "pv-store", page: id, data: stored, named: true }, "*");
+		if (framed) { remember(); parent.postMessage({ type: "pv-store", page: id, data: stored, named: true, key: handed }, "*"); }
 		else try { local()?.setItem(`pv:${id}`, JSON.stringify(stored)); } catch {}
 	};
 	const store = {
@@ -467,7 +479,7 @@
 		addEventListener("keydown", (event) => {
 			if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "p") { event.preventDefault(); window.print(); }
 		});
-		const ready = () => { height(); post({ type: "pv-ready", named: true, title: document.title, kind, height: document.documentElement.scrollHeight }); };
+		const ready = () => { height(); post({ type: "pv-ready", named: true, key: handed, title: document.title, kind, height: document.documentElement.scrollHeight }); };
 		if (document.readyState === "complete") ready();
 		else addEventListener("load", ready, { once: true });
 		if (window.ResizeObserver) new ResizeObserver(() => { applyPlace(); heightSoon(); drawPins(); }).observe(document.body);

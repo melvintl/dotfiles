@@ -55,6 +55,8 @@ export interface CheckOptions {
 	outDir?: string;
 	/** "all" (default), "first" (first screen only) or "none". */
 	captures?: "all" | "first" | "none";
+	/** For tests: hold back the first `times` CDN files by `ms`, as a slow network or a busy machine would. */
+	cdnDelay?: { ms: number; times: number };
 	/** Write baked drawings and inlined CDN scripts back into the file. Default true. */
 	finalize?: boolean;
 	/** The body source as the author wrote it, to check library URLs. */
@@ -310,6 +312,11 @@ export async function checkVisual(file: string, signal?: AbortSignal, options: C
 	const blocked = new Set<string>();
 	const scripts = new Map<string, Buffer>();
 	const cdnFailed = new Set<string>();
+	// CDN files still on their way, and ones that arrived after the browser had given up the request (the page
+	// had been left for the next pass by then). Neither is the page's fault: load() waits and loads once more.
+	const inflight = new Set<Promise<unknown>>();
+	const late = new Set<string>();
+	let delays = options.cdnDelay?.times ?? 0;
 	const pageUrl = pathToFileURL(file).href;
 	const cacheDir = existsSync(join(dirname(file), "_pv")) ? join(dirname(file), "_pv", ".cache") : join(tmpdir(), "pi-visual-cdn-cache");
 	const failPending = (error: Error) => {
@@ -386,15 +393,26 @@ export async function checkVisual(file: string, signal?: AbortSignal, options: C
 					blocked.add(url);
 					return void (await fail("BlockedByClient"));
 				}
-				const cached = await cdnFetch(url, cacheDir);
+				const job = (async () => {
+					if (delays > 0) { delays--; await new Promise((resolve) => setTimeout(resolve, options.cdnDelay!.ms)); }
+					return cdnFetch(url, cacheDir);
+				})();
+				inflight.add(job);
+				const cached = await job.finally(() => inflight.delete(job));
 				if (cached.status >= 400) cdnFailed.add(`${url} (HTTP ${cached.status})`);
 				else if (params.resourceType === "Script") scripts.set(url, cached.body);
-				await send("Fetch.fulfillRequest", {
-					requestId,
-					responseCode: cached.status,
-					responseHeaders: [{ name: "content-type", value: cached.type }, { name: "access-control-allow-origin", value: "*" }],
-					body: cached.body.toString("base64"),
-				}, session, 20_000);
+				try {
+					await send("Fetch.fulfillRequest", {
+						requestId,
+						responseCode: cached.status,
+						responseHeaders: [{ name: "content-type", value: cached.type }, { name: "access-control-allow-origin", value: "*" }],
+						body: cached.body.toString("base64"),
+					}, session, 20_000);
+				} catch (error) {
+					// The file is here and the request is not: the page was left while the file was on its way.
+					if (cached.status < 400 && /Invalid InterceptionId|Invalid state|No such|not found/i.test((error as Error).message)) late.add(url);
+					else throw error;
+				}
 			} catch (error) {
 				cdnFailed.add(`${url} (${(error as Error).message})`);
 				await fail("Failed");
@@ -456,8 +474,23 @@ export async function checkVisual(file: string, signal?: AbortSignal, options: C
 		};
 		let hung = false;
 		let waited = false;
+		let unfinished = false;
 		/** Load the file and wait for it to settle. Returns what kind of page it is. */
 		const load = async (width: number, scheme: "dark" | "light", network: "online" | "offline", budget = PAGE_BUDGET_MS) => {
+			let got = await loadOnce(width, scheme, network, budget);
+			// A CDN file that had not arrived when the page's time was up (or arrived after the page was left) is
+			// in the cache once it lands: wait for it and load the page once more, so the report is about the
+			// page and not about how fast the file came.
+			if (inflight.size || late.size) {
+				await Promise.race([Promise.allSettled([...inflight]), new Promise((resolve) => setTimeout(resolve, 25_000))]);
+				late.clear();
+				waited = false;
+				got = await loadOnce(width, scheme, network, budget);
+				if (inflight.size || late.size) unfinished = true;
+			}
+			return got;
+		};
+		const loadOnce = async (width: number, scheme: "dark" | "light", network: "online" | "offline", budget = PAGE_BUDGET_MS) => {
 			mode = network;
 			errors.clear();
 			await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -589,6 +622,7 @@ export async function checkVisual(file: string, signal?: AbortSignal, options: C
 		// A figure that scrolls sideways inside its region is by design, but the reader pays for it: a note, not an issue.
 		findings.push(...final.filter(([rank]) => rank < 5));
 		noteFindings.push(...final.filter(([rank]) => rank >= 5).map(([rank, group, item, advice]): Finding => [rank, `${group} at 1280px`, item, advice]));
+		if (unfinished) noteFindings.push([6, "the check could not wait for every CDN file", "one was still on its way after a second load, so findings about a missing library or an empty drawing may be the check's, not the page's", "publish the same source again: the file is cached once it has arrived"]);
 		for (const failure of cdnFailed) findings.push([0, "a CDN file could not be loaded", failure, "check the package name, version and path against references/libraries.md"]);
 		for (const line of options.lint ?? []) findings.push([2, line, ""]);
 		findings.push(...floatingVersions(options.source ?? ""));
